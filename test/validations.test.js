@@ -3,6 +3,7 @@ import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 let validation;
+let checkCustomRules;
 
 const definition = { type: 'asset', keyField: 'key', nameField: 'name' };
 
@@ -25,13 +26,18 @@ describe('util: validations', () => {
     const roots = [];
 
     before(async () => {
-        ({ default: validation } = await import('../lib/util/validations.js'));
+        ({ default: validation, checkCustomRules } = await import('../lib/util/validations.js'));
     });
 
     afterEach(async () => {
         for (const root of roots.splice(0)) {
-            await unlink(path.join(root, '.mcdev-validations.js'));
-            await unlink(path.join(root, 'package.json'));
+            for (const file of ['.mcdev-validations.js', 'package.json']) {
+                try {
+                    await unlink(path.join(root, file));
+                } catch {
+                    // file was not created for this root
+                }
+            }
             await rmdir(root);
         }
     });
@@ -59,5 +65,56 @@ describe('util: validations', () => {
         const good = await validation(definition, { key: 'good' }, '', null, root);
         assert.equal(good.myRule.failedMsg, 'failed for good');
         assert.equal(good.myRule.passed(), true);
+    });
+
+    describe('loading .mcdev-validations.js', () => {
+        const properties = { options: { validation: { deploy: { noGuidKeys: 'error' } } } };
+        let exitCode;
+
+        beforeEach(() => {
+            exitCode = process.exitCode;
+        });
+
+        afterEach(() => {
+            process.exitCode = exitCode;
+        });
+
+        it('runs only the built-in rules when the project has no .mcdev-validations.js', async () => {
+            const root = await mkdtemp(path.join(os.tmpdir(), 'mcdev-validations-'));
+            roots.push(root);
+
+            assert.equal(await checkCustomRules(properties, root), true);
+            const rules = await validation(definition, { key: 'x' }, '', null, root);
+            assert.deepEqual(Object.keys(rules).toSorted(), [
+                'noAmpscriptHtmlTag',
+                'noGuidKeys',
+                'noRootFolder',
+            ]);
+        });
+
+        for (const { label, source } of [
+            {
+                label: 'an import inside the file cannot be resolved',
+                source: "import './missing-helper.js';\nexport function validation() { return {}; }\n",
+            },
+            { label: 'the file has a syntax error', source: 'export function validation( {\n' },
+        ]) {
+            it(`stops the run with one error when ${label}`, async () => {
+                const root = await createRoot(roots, source);
+
+                assert.equal(await checkCustomRules(properties, root), false);
+                assert.equal(process.exitCode, 1);
+                await assert.rejects(
+                    validation(definition, { key: 'x' }, '', null, root),
+                    /^Error: Could not load custom validation rules from \.mcdev-validations\.js: /
+                );
+            });
+        }
+
+        it('does not load the file when no validation is configured', async () => {
+            const root = await createRoot(roots, 'export function validation( {\n');
+
+            assert.equal(await checkCustomRules({ options: {} }, root), true);
+        });
     });
 });
