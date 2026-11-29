@@ -16,6 +16,19 @@ export function loadCustomRules(root?: string): Promise<void>;
  */
 export function checkCustomRules(properties: object, root?: string): Promise<boolean>;
 /**
+ * built-in validation rules. Synchronous, so that tools like eslint-plugin-mcdev can reuse them.
+ *
+ * @param {{type:string, keyField:string, nameField:string}} definition type definition
+ * @param {ReturnType<JSON['parse']>} item MetadataItem
+ * @param {CodeExtract[]} [codeExtractItemArr] array of code snippets
+ * @returns {validationRuleList} built-in rules
+ */
+export function getDefaultRules(definition: {
+    type: string;
+    keyField: string;
+    nameField: string;
+}, item: ReturnType<JSON["parse"]>, codeExtractItemArr?: CodeExtract[]): validationRuleList;
+/**
  *
  * @param {{type:string, keyField:string, nameField:string}} definition type definition
  * @param {ReturnType<JSON['parse']>} item MetadataItem

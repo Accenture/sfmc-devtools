@@ -42,6 +42,49 @@ describe('util: validations', () => {
         }
     });
 
+    it('exports the built-in rules synchronously via mcdev/util/validations', async () => {
+        const { getDefaultRules } = await import('mcdev/util/validations');
+        const code = [
+            {
+                subFolder: null,
+                fileName: 'x.asset-htmlblock-meta',
+                fileExt: 'html',
+                content: '<script runat="server" language="ampscript">SET @a = 1</script>',
+            },
+        ];
+        const failing = getDefaultRules(
+            definition,
+            { key: '0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f', r__folder_Path: 'Content Builder' },
+            code
+        );
+        assert.ok(!(failing instanceof Promise), 'getDefaultRules must not be async');
+        assert.deepEqual(Object.keys(failing).toSorted(), [
+            'noAmpscriptHtmlTag',
+            'noGuidKeys',
+            'noRootFolder',
+        ]);
+        assert.equal(failing.noGuidKeys.passed(), false);
+        assert.equal(failing.noRootFolder.passed(), false);
+        assert.equal(failing.noAmpscriptHtmlTag.passed(), false);
+
+        const passing = getDefaultRules(
+            definition,
+            { key: 'readable_key', r__folder_Path: 'Content Builder/sub' },
+            []
+        );
+        assert.equal(passing.noGuidKeys.passed(), true);
+        assert.equal(passing.noRootFolder.passed(), true);
+        assert.equal(passing.noAmpscriptHtmlTag.passed(), true);
+
+        const root = await mkdtemp(path.join(os.tmpdir(), 'mcdev-validations-'));
+        roots.push(root);
+        const all = await validation(definition, { key: 'x' }, '', null, root);
+        assert.deepEqual(
+            Object.keys(all).toSorted(),
+            Object.keys(getDefaultRules(definition, { key: 'x' }, null)).toSorted()
+        );
+    });
+
     it('blocks the item when custom validation() throws and never reuses the rules of the previous item', async () => {
         const root = await createRoot(
             roots,
