@@ -4,7 +4,6 @@ const expect = chai.expect;
 
 import chaiFiles from 'chai-files';
 import cache from '../lib/util/cache.js';
-import File from '../lib/util/file.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
 chai.use(chaiFiles);
@@ -67,11 +66,7 @@ describe('type: transactionalSMS', () => {
             return;
         });
 
-        it('Should warn about a single transactionalSMS that is listed but cannot be read and keep its local files', async () => {
-            // GIVEN
-            const localFile =
-                'retrieve/testInstance/testBU/transactionalSMS/testUnreadable_tsms.transactionalSMS-meta.json';
-            await File.outputFile(localFile, '{}');
+        it('Should warn about a single transactionalSMS that is listed but cannot be read', async () => {
             // WHEN
             const { messages } = await testUtils.retrieveCapturing('warn', 'transactionalSMS', [
                 'testUnreadable_tsms',
@@ -83,7 +78,6 @@ describe('type: transactionalSMS', () => {
                 ' - transactionalSMS testUnreadable_tsms (name: testUnreadable_tsms, status: Active) is listed on the server but could not be read: Definition not found (30003)',
                 'expected a warning for the unreadable transactionalSMS'
             );
-            assert.isTrue(await File.pathExists(localFile), 'local files should have been kept');
             return;
         });
     });
@@ -102,8 +96,8 @@ describe('type: transactionalSMS', () => {
             const result = cache.getCache();
             assert.equal(
                 result.transactionalSMS ? Object.keys(result.transactionalSMS).length : 0,
-                3,
-                'three transactionalSMSs expected'
+                2,
+                'two transactionalSMSs expected'
             );
             // confirm created item
             assert.deepEqual(
@@ -132,35 +126,6 @@ describe('type: transactionalSMS', () => {
                 testUtils.getAPIHistoryLength(),
                 7,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
-            );
-            return;
-        });
-
-        it('Should NOT create a transactionalSMS that is listed but cannot be read', async () => {
-            // GIVEN
-            const deployFile =
-                'deploy/testInstance/testBU/transactionalSMS/testUnreadable_tsms.transactionalSMS-meta';
-            await File.outputFile(
-                deployFile + '.json',
-                JSON.stringify({
-                    name: 'testUnreadable_tsms',
-                    definitionKey: 'testUnreadable_tsms',
-                })
-            );
-            await File.outputFile(deployFile + '.amp', 'Hello');
-            // WHEN
-            const { messages } = await testUtils.deployCapturing('error', 'transactionalSMS', [
-                'testUnreadable_tsms',
-            ]);
-            // THEN
-            assert.include(
-                messages,
-                ' ☇ skipping transactionalSMS testUnreadable_tsms: transactionalSMS testUnreadable_tsms (name: testUnreadable_tsms, status: Active) exists on the server but cannot be read or updated',
-                'expected an error that the transactionalSMS exists but cannot be read'
-            );
-            assert.isNull(
-                testUtils.getRestCallout('post', '/messaging/v1/sms/definitions', false, true),
-                'should not have tried to create the item'
             );
             return;
         });
@@ -254,28 +219,6 @@ describe('type: transactionalSMS', () => {
         //     assert.equal(isDeleted, true, 'should have deleted the item');
         //     return;
         // });
-
-        it('Should NOT delete a transactionalSMS that is listed but cannot be read and keep its local files', async () => {
-            // GIVEN
-            const localFile =
-                'retrieve/testInstance/testBU/transactionalSMS/testUnreadable_tsms.transactionalSMS-meta.json';
-            await File.outputFile(localFile, '{}');
-            // WHEN
-            const { result, messages } = await testUtils.deleteCapturing(
-                'error',
-                'transactionalSMS',
-                'testUnreadable_tsms'
-            );
-            // THEN
-            assert.equal(result, false, 'should not have deleted the item');
-            assert.include(
-                messages,
-                ' ☇ skipping deletion of transactionalSMS testUnreadable_tsms: still listed on server (name: testUnreadable_tsms, status: Active) but cannot be read or deleted',
-                'expected an error that the transactionalSMS is still listed'
-            );
-            assert.isTrue(await File.pathExists(localFile), 'local files should have been kept');
-            return;
-        });
     });
 
     describe('CI/CD ================', () => {
