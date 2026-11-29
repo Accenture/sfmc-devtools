@@ -788,14 +788,39 @@ declare class MetadataType {
      * @property {{type:string[], options: ValidationRules}[]} [overrides] flags metadata that did not get a proper key
      */
     /**
+     * reads the extracted code of an item from disk so that validation rules can check it during deploy and buildDefinition.
+     * Overwritten by types that store code in separate files.
+     *
+     * @param {MetadataTypeItem} metadata a single item as stored in its json file; must not be modified
+     * @param {string} dir folder that contains the type folder (deploy/cred/bu or the template folder)
+     * @param {string} [templateName] name of the template file, if different from the key
+     * @returns {Promise.<CodeExtract[] | null>} code of the item; null if the type has no extracted code
+     */
+    static getCodeForValidation(metadata: MetadataTypeItem, dir: string, templateName?: string): Promise<CodeExtract[] | null>;
+    /**
+     * helper for {@link MetadataType.getCodeForValidation} for types that keep their code in one file next to the json
+     *
+     * @param {MetadataTypeItem} metadata a single item
+     * @param {string} dir folder that contains the type folder
+     * @param {string | undefined} templateName name of the template file, if different from the key
+     * @param {string[]} fileExtArr possible file extensions, first match wins
+     * @returns {Promise.<CodeExtract[] | null>} code of the item; null if no file was found
+     */
+    static _readCodeFileForValidation(metadata: MetadataTypeItem, dir: string, templateName: string | undefined, fileExtArr: string[]): Promise<CodeExtract[] | null>;
+    /**
      * Gets executed before deploying metadata
      *
      * @param {'retrieve'|'buildDefinition'|'deploy'} method used to select the right config
      * @param {MetadataTypeItem | CodeExtractItem} originalItem a single metadata item
      * @param {string} targetDir folder where files for deployment are stored
+     * @param {{dir: string, templateName: string, variables: TemplateMap}} [codeSource] buildDefinition only: where the code of the item is read from and how it is templated
      * @returns {Promise.<MetadataTypeItem | CodeExtractItem>} Promise of a single metadata item
      */
-    static validation(method: "retrieve" | "buildDefinition" | "deploy", originalItem: MetadataTypeItem | CodeExtractItem, targetDir: string): Promise<MetadataTypeItem | CodeExtractItem>;
+    static validation(method: "retrieve" | "buildDefinition" | "deploy", originalItem: MetadataTypeItem | CodeExtractItem, targetDir: string, codeSource?: {
+        dir: string;
+        templateName: string;
+        variables: TemplateMap;
+    }): Promise<MetadataTypeItem | CodeExtractItem>;
 }
 declare namespace MetadataType {
     namespace definition {
