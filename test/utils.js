@@ -432,9 +432,8 @@ export function getSoapCallouts(requestAction, objectType, expectNone = false) {
         .filter((item) =>
             !objectType || item.data.includes('<ObjectType')
                 ? item.data.split('<ObjectType>', 2)[1].split('</ObjectType>', 1)[0] === objectType
-                : item.data.includes('<Objects xsi:type="')
-                  ? item.data.split('<Objects xsi:type="', 2)[1].split('">', 1)[0] === objectType
-                  : false
+                : Boolean(item.data.includes('<Objects xsi:type="')) &&
+                  item.data.split('<Objects xsi:type="', 2)[1].split('">', 1)[0] === objectType
         )
         .map((item) => item.data);
     if (!myCallout) {
