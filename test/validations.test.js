@@ -141,6 +141,10 @@ describe('util: validations', () => {
                 source: "import './missing-helper.js';\nexport function validation() { return {}; }\n",
             },
             { label: 'the file has a syntax error', source: 'export function validation( {\n' },
+            {
+                label: 'the file does not export validation()',
+                source: 'export const rules = {};\n',
+            },
         ]) {
             it(`stops the run with one error when ${label}`, async () => {
                 const root = await createRoot(roots, source);

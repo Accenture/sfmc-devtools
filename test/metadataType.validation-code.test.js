@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import * as testUtils from './utils.js';
 import '../lib/index.js';
 import Asset from '../lib/metadataTypes/Asset.js';
+import Query from '../lib/metadataTypes/Query.js';
 import Script from '../lib/metadataTypes/Script.js';
 import File from '../lib/util/file.js';
 import { Util } from '../lib/util/util.js';
@@ -121,6 +122,47 @@ describe('MetadataType.validation: code of the item during deploy and buildDefin
                 fileExt: 'ssjs',
                 content: 'Platform.Load("core", "1.1.5");',
             },
+        ]);
+    });
+
+    it('gives rules the code of an asset in the same shape as during retrieve', async () => {
+        await File.writeToFile(
+            [deployDir, 'asset', 'block'],
+            block.customerKey + '.asset-block-meta',
+            'html',
+            '<p>block</p>'
+        );
+        assert.deepEqual(await Asset.getCodeForValidation(block, deployDir), [
+            {
+                subFolder: null,
+                fileName: block.customerKey,
+                fileExt: 'html',
+                content: '<p>block</p>',
+            },
+        ]);
+    });
+
+    it('gives rules the code of a 2022+ webpage from metadata.content', async () => {
+        const webpage = {
+            customerKey: 'testCode_webpage',
+            name: 'testCode_webpage',
+            assetType: { name: 'webpage' },
+        };
+        await File.writeToFile(
+            [deployDir, 'asset', 'webstudio', webpage.customerKey],
+            'content.asset-webstudio-meta',
+            'html',
+            '<html>page</html>'
+        );
+        assert.deepEqual(await Asset.getCodeForValidation(webpage, deployDir), [
+            { subFolder: null, fileName: 'content', fileExt: 'html', content: '<html>page</html>' },
+        ]);
+    });
+
+    it('finds the code file of a key that contains characters changed in file names', async () => {
+        await File.writeToFile([deployDir, 'query'], 'test?query.query-meta', 'sql', 'SELECT 1');
+        assert.deepEqual(await Query.getCodeForValidation({ key: 'test?query' }, deployDir), [
+            { subFolder: null, fileName: 'test?query', fileExt: 'sql', content: 'SELECT 1' },
         ]);
     });
 });
