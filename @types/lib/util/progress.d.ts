@@ -42,7 +42,7 @@ export class ProgressBar {
      * @param {number} startValue initial progress value
      * @returns {void}
      */
-    start(total: number, startValue: number): void;
+    start(total: number, startValue?: number): void;
     /**
      * Advances the current value using the dependency's synchronous-update throttle.
      *
