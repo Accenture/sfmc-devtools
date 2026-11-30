@@ -23,8 +23,7 @@ export default [
     },
     ...sfmc.configs.recommended,
     ...sfmc.configs.embedded,
-    sfmc.configs['unicorn-ssjs'],
-    sfmc.configs['unicorn-ssjs-embedded'],
+    ...sfmc.unicornSsjs(unicorn),
     {
         ...js.configs.recommended,
         files: modernFiles,

@@ -121,8 +121,16 @@ describe('GENERATED TOOLING SMOKE', function () {
         for (const entry of [...sfmc.configs.recommended, ...sfmc.configs.embedded]) {
             assert.ok(generatedConfig.includes(entry));
         }
-        assert.ok(generatedConfig.includes(sfmc.configs['unicorn-ssjs']));
-        assert.ok(generatedConfig.includes(sfmc.configs['unicorn-ssjs-embedded']));
+        // unicornSsjs() returns new objects on each call, hence the lookup by name
+        const unicornSsjs = generatedConfig.find(
+            (entry) => entry.name === 'sfmc/unicorn-ssjs-allowlist'
+        );
+        assert.ok(unicornSsjs);
+        assert.deepEqual(unicornSsjs.files, ['**/*.ssjs', '**/*.html/*.js']);
+        assert.equal(
+            unicornSsjs.plugins.unicorn,
+            (await loadTool('eslint-plugin-unicorn')).default
+        );
         assert.equal(generatedConfig.at(-1), (await loadTool('eslint-config-prettier')).default);
     });
 
