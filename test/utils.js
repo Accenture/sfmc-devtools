@@ -512,7 +512,7 @@ export async function deleteCapturing(level, type, key) {
  * @param {function(): Promise.<object|boolean>} run handler command
  * @returns {Promise.<{result: object|boolean, messages: string[]}>} command result and captured messages
  */
-async function runCapturing(level, run) {
+export async function runCapturing(level, run) {
     const messages = [];
     const originalStartLogger = Util.startLogger;
     const capture = () => {

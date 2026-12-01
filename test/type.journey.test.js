@@ -197,6 +197,52 @@ describe('type: journey', function () {
             return;
         });
 
+        for (const { field, triggeredSendReference } of [
+            { field: 'ObjectID', triggeredSendReference: { id: 'missingId', key: 'missingKey' } },
+            { field: 'CustomerKey', triggeredSendReference: { key: 'missingKey' } },
+        ]) {
+            it(`Should still save a journey if the nested triggeredSend of an EMAILV2 activity cannot be found by ${field}`, async () => {
+                const fixturePath =
+                    'test/resources/9999999/interaction/v1/interactions/key_testExisting_journey_Multistep/get-response.json';
+                const fixture = await fs.readJson(fixturePath);
+                const fixtureArguments = fixture.activities.find(
+                    (activity) => activity.type === 'EMAILV2'
+                ).configurationArguments;
+                delete fixtureArguments.triggeredSendId;
+                delete fixtureArguments.triggeredSendKey;
+                delete fixtureArguments.triggeredSend.id;
+                delete fixtureArguments.triggeredSend.key;
+                Object.assign(fixtureArguments.triggeredSend, triggeredSendReference);
+                await fs.writeJson(fixturePath, fixture);
+                const { messages: warnings } = await testUtils.runCapturing('warn', () =>
+                    handler.retrieve(
+                        'testInstance/testBU',
+                        ['journey'],
+                        ['testExisting_journey_Multistep']
+                    )
+                );
+
+                assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+                const triggeredSend = (
+                    await testUtils.getActualJson('testExisting_journey_Multistep', 'journey')
+                ).activities.find((activity) => activity.type === 'EMAILV2').configurationArguments
+                    .triggeredSend;
+                assert.deepInclude(triggeredSend, triggeredSendReference);
+                assert.notProperty(triggeredSend, 'r__triggeredSend_key');
+                const missingValue = triggeredSendReference.id ?? triggeredSendReference.key;
+                assert.isDefined(
+                    warnings.find(
+                        (message) =>
+                            message.includes('activity-key=EMAILV2-1') &&
+                            message.includes(
+                                `Dependent triggeredSend with ${field}='${missingValue}' was not found on your BU`
+                            )
+                    ),
+                    'the missing triggeredSend should have been logged as a warning'
+                );
+            });
+        }
+
         it('Should retrieve the testExisting_journey_Push journey resolving its mobilePush & mobilePushApp dependencies with key', async () => {
             // WHEN
             await handler.retrieve(
