@@ -38,6 +38,24 @@ export default class Retriever {
      */
     retrieve(metadataTypes: string[], namesOrKeys?: string[] | TypeKeyCombo, changelogOnly?: boolean): Promise<MultiMetadataTypeList>;
     /**
+     * helper for Retriever.retrieve that retrieves assets by key and by subtype.
+     * A failed retrieve does not stop the others unless the authentication failed
+     *
+     * @param {{subTypes: string[] | null, subTypesWithoutKeys: string[] | null, keys: string[]}} assetPlan result of _getAssetPlan
+     * @returns {Promise.<{result: {metadata: MetadataTypeMap, type: string}[], retrieveError: Error | null}>} results in the order of the keys, undefined if failed; retrieveError: authentication error or else the first error
+     */
+    _retrieveAssets({ subTypes, subTypesWithoutKeys, keys }: {
+        subTypes: string[] | null;
+        subTypesWithoutKeys: string[] | null;
+        keys: string[];
+    }): Promise<{
+        result: {
+            metadata: MetadataTypeMap;
+            type: string;
+        }[];
+        retrieveError: Error | null;
+    }>;
+    /**
      * helper for Retriever.retrieve to find out if we should stop because the authentication failed
      *
      * @param {Error & {code?: string}} ex error

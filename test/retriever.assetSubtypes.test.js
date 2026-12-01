@@ -111,30 +111,63 @@ function assertDependenciesCached() {
 /**
  * replaces Asset.retrieve() to log when it is started and when it ended
  *
- * @param {string[] | Object.<string, string[] | null>} types requested types
- * @param {string[]} [keys] list of keys
- * @param {string} [failingKey] key for which an error is thrown
- * @returns {Promise.<string[]>} log of calls
+ * @param {function(): Promise.<object>} run code to execute
+ * @param {object} [options] changes how retrieves behave
+ * @param {Object.<string, string>} [options.errors] error message per failing key
+ * @param {string[]} [options.failsBeforeCaching] failing keys that did not fill the cache
+ * @param {Object.<string, number>} [options.delays] duration in ms per key; default: 5
+ * @returns {Promise.<{result: object, calls: string[], messages: string[]}>} result of run, log of calls and errors
  */
-async function captureAssetRetrieve(types, keys, failingKey) {
+async function captureAssetRetrieve(
+    run,
+    { errors = {}, failsBeforeCaching = [], delays = {} } = {}
+) {
     const { retrieve } = Asset;
     const calls = [];
-    Asset.retrieve = async (_, __, subTypes, key) => {
-        const id = key || subTypes.join(',');
-        calls.push('start ' + id);
-        await Util.sleep(5);
-        if (key && key === failingKey) {
-            throw new Error('key not available');
-        }
-        calls.push('end ' + id);
-        return { metadata: {}, type: 'asset' };
-    };
+    Asset.retrieve = /** @type {typeof retrieve} */ (
+        /** @type {unknown} */ (
+            async (retrieveDir, _, subTypes, key) => {
+                if (!retrieveDir) {
+                    return { metadata: {}, type: 'asset' };
+                }
+                const id = key || subTypes.join(',');
+                calls.push('start ' + id);
+                await Util.sleep(delays[id] || 5);
+                if (!failsBeforeCaching.includes(id)) {
+                    cache.mergeMetadata('asset', {});
+                }
+                calls.push((errors[id] ? 'fail ' : 'end ') + id);
+                if (errors[id]) {
+                    throw new Error(errors[id]);
+                }
+                return { metadata: { [id]: { customerKey: id } }, type: 'asset' };
+            }
+        )
+    );
     try {
-        await handler.retrieve(BU, types, keys);
+        const { result, messages } = await testUtils.runCapturing('error', run);
+        return { result, calls, messages };
     } finally {
         Asset.retrieve = retrieve;
     }
-    return calls;
+}
+
+/**
+ * prepares an empty cache and a retriever to call it directly
+ *
+ * @returns {Promise.<Retriever>} retriever for the test BU
+ */
+async function getRetriever() {
+    const properties = await config.getProperties();
+    const { eid, businessUnits } = properties.credentials.testInstance;
+    const buObject = {
+        eid,
+        mid: businessUnits.testBU,
+        businessUnit: 'testBU',
+        credential: 'testInstance',
+    };
+    cache.initCache(buObject);
+    return new Retriever(properties, buObject);
 }
 
 const retriever = new Retriever(
@@ -348,30 +381,121 @@ describe('Retriever: requested and dependent asset subtypes', function () {
             );
         });
 
-        it('should retrieve the keys of all subtypes one after the other', async () => {
-            const calls = await captureAssetRetrieve({
-                'asset-block': ['key1'],
-                'asset-mobile': ['key2', 'key1'],
+        it('should retrieve the first key alone, then all other keys in parallel and then subtypes without keys', async () => {
+            const { result, calls } = await captureAssetRetrieve(
+                () =>
+                    handler.retrieve(BU, {
+                        'asset-mobile': null,
+                        'asset-block': ['key1', 'key2'],
+                        'asset-email': ['key3', 'key1'],
+                    }),
+                { delays: { key2: 100 } }
+            );
+            assert.deepEqual(calls, [
+                'start key1',
+                'end key1',
+                'start key2',
+                'start key3',
+                'end key3',
+                'end key2',
+                'start mobile',
+                'end mobile',
+            ]);
+            assert.deepEqual(
+                Object.keys(result[BU].asset),
+                ['key1', 'key2', 'key3', 'mobile'],
+                'results should be in the order of the keys'
+            );
+        });
+
+        it('should retrieve keys in parallel and load self-linked subtypes only once', async () => {
+            const { requestSubType } = Asset;
+            let started = 0;
+            let running = 0;
+            let maxRunning = 0;
+            Asset.requestSubType = async (subType, retrieveDir, key, loadShared) => {
+                if (!key) {
+                    return requestSubType.call(Asset, subType, retrieveDir, key, loadShared);
+                }
+                started++;
+                running++;
+                maxRunning = Math.max(maxRunning, running);
+                // hold all but the first key until all were started
+                for (let i = 0; i < 100 && key !== 'key1' && started < 4; i++) {
+                    await Util.sleep(20);
+                }
+                running--;
+                return [];
+            };
+            try {
+                await handler.retrieve(BU, { asset: ['key1', 'key2', 'key3', 'key4'] });
+            } finally {
+                Asset.requestSubType = requestSubType;
+            }
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.equal(maxRunning, 3, 'all keys but the first one should run in parallel');
+            assert.deepEqual(getAssetQueries(), SELFLINKED_QUERIES);
+        });
+
+        it('should also retrieve the first key alone if the cache already has assets', async () => {
+            const { calls } = await captureAssetRetrieve(async () => {
+                const direct = await getRetriever();
+                cache.mergeMetadata('asset', { cached: { customerKey: 'cached' } });
+                const result = await direct.retrieve(['asset'], ['key1', 'key2', 'key3']);
+                assert.deepEqual(
+                    result.asset.flatMap((item) => Object.keys(item)),
+                    ['key1', 'key2', 'key3']
+                );
+                return result;
             });
-            assert.deepEqual(calls, ['start key1', 'end key1', 'start key2', 'end key2']);
+            assert.deepEqual(calls, [
+                'start key1',
+                'end key1',
+                'start key2',
+                'start key3',
+                'end key2',
+                'end key3',
+            ]);
+            assert.isDefined(cache.getByKey('asset', 'cached'));
+        });
+
+        it('should not lose a file of a subtype without keys if one of its keys cannot be retrieved', async () => {
+            const { requestSubType, postDeleteTasks } = Asset;
+            const otherKey = 'testExisting_htmlblock1';
+            const file = `${ASSET_DIR}/block/${otherKey}.asset-block-meta.json`;
+            Asset.postDeleteTasks = async (key) => {
+                if (key === otherKey) {
+                    // clean up late: wait until something else saved the file
+                    for (let i = 0; i < 100 && !(await File.pathExists(file)); i++) {
+                        await Util.sleep(20);
+                    }
+                }
+                return postDeleteTasks.call(Asset, key);
+            };
+            Asset.requestSubType = async (subType, retrieveDir, key, loadShared) => {
+                if (key === otherKey) {
+                    throw new Error('key not available');
+                }
+                return requestSubType.call(Asset, subType, retrieveDir, key, loadShared);
+            };
+            try {
+                await handler.retrieve(BU, {
+                    // keys are found independent of their subtype
+                    'asset-mobile': [BLOCK_KEY, otherKey],
+                    'asset-block': null,
+                });
+            } finally {
+                Asset.requestSubType = requestSubType;
+                Asset.postDeleteTasks = postDeleteTasks;
+            }
+            assert.isTrue(await File.pathExists(file));
         });
 
         it('should retrieve a key only once if it was set for multiple subtypes', async () => {
-            const calls = await captureAssetRetrieve(['asset-block', 'asset-mobile'], ['key1']);
+            const { calls } = await captureAssetRetrieve(() =>
+                handler.retrieve(BU, ['asset-block', 'asset-mobile'], ['key1'])
+            );
             assert.deepEqual(calls, ['start key1', 'end key1']);
-        });
-
-        it('should continue after a failed key and log its error', async () => {
-            const { messages } = await testUtils.runCapturing('error', async () => {
-                const calls = await captureAssetRetrieve(
-                    { 'asset-block': ['fail'], 'asset-mobile': null },
-                    undefined,
-                    'fail'
-                );
-                assert.deepEqual(calls, ['start fail', 'start mobile', 'end mobile']);
-                return true;
-            });
-            assert.deepEqual(messages, [' - Retrieving asset failed: key not available']);
         });
     });
 
@@ -452,58 +576,38 @@ describe('Retriever: requested and dependent asset subtypes', function () {
         }
     });
 
-    describe('other types that are requested by key and needed by another type', () => {
-        it('should cache all items but only return the requested key', async () => {
-            const result = await handler.retrieve(BU, {
-                dataExtension: ['testExisting_dataExtension'],
-                query: null,
-            });
-            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
-            assert.deepEqual(Object.keys(result[BU].dataExtension), ['testExisting_dataExtension']);
-            assert.isAbove(Object.keys(cache.getCache().dataExtension).length, 1);
-        });
-
-        it('should return the found item if another key was not found', async () => {
+    describe('other types', () => {
+        it('should still return cached items first if requested by key and needed by another type', async () => {
             const { retrieve, retrieveForCache } = DataExtension;
+            const cached = {
+                found: { CustomerKey: 'found', Name: 'cached' },
+                other: { CustomerKey: 'other' },
+            };
+            const found = { CustomerKey: 'found', Name: 'retrieved' };
+            DataExtension.retrieveForCache = /** @type {typeof retrieveForCache} */ (
+                /** @type {unknown} */ (async () => ({ metadata: cached, type: 'dataExtension' }))
+            );
             DataExtension.retrieve = /** @type {typeof retrieve} */ (
                 /** @type {unknown} */ (
                     async (_, __, ___, key) => ({
-                        metadata: key === 'found' ? { found: { CustomerKey: 'found' } } : undefined,
+                        metadata: key === 'found' ? { found } : undefined,
                         type: 'dataExtension',
                     })
                 )
             );
             try {
-                const result = await handler.retrieve(BU, {
-                    dataExtension: ['missing', 'found'],
-                    query: null,
-                });
-                assert.deepEqual(Object.keys(result[BU].dataExtension), ['found']);
-
-                // the position is kept: other commands use the first entry to decide what to deploy
-                const { credentials, directories } = await config.getProperties();
-                const { eid, businessUnits } = credentials.testInstance;
-                const buObject = {
-                    eid,
-                    mid: businessUnits.testBU,
-                    businessUnit: 'testBU',
-                    credential: 'testInstance',
-                };
-                cache.initCache(buObject);
-                const direct = new Retriever(
-                    /** @type {ConstructorParameters<typeof Retriever>[0]} */ (
-                        /** @type {unknown} */ ({ credentials, directories })
-                    ),
-                    buObject
-                );
-                DataExtension.retrieveForCache = /** @type {typeof retrieveForCache} */ (
-                    /** @type {unknown} */ (async () => ({ metadata: { cached: {} } }))
-                );
+                const types = { dataExtension: ['missing', 'found'], query: null };
+                const direct = await getRetriever();
                 const { dataExtension } = await direct.retrieve(
-                    ['dataExtension'],
-                    ['missing', 'found']
+                    Object.keys(types),
+                    structuredClone(types)
                 );
-                assert.deepEqual(dataExtension, [undefined, { found: { CustomerKey: 'found' } }]);
+                assert.deepEqual(dataExtension, [cached, undefined, { found }]);
+                assert.deepEqual(cache.getCache().dataExtension, { found, other: cached.other });
+                assert.deepEqual(Object.keys(cache.getCache().dataExtension), ['found', 'other']);
+
+                const result = await handler.retrieve(BU, types);
+                assert.deepEqual(result[BU].dataExtension, { found, other: cached.other });
             } finally {
                 DataExtension.retrieve = retrieve;
                 DataExtension.retrieveForCache = retrieveForCache;
@@ -512,41 +616,113 @@ describe('Retriever: requested and dependent asset subtypes', function () {
     });
 
     describe('failed key', () => {
-        for (const failures of [['auth'], ['other', 'auth']]) {
-            it(`should stop after a failed authentication: ${failures.join(', ')}`, async () => {
-                const { retrieve } = Asset;
-                const { retrieve: retrieveJourney } = Journey;
-                const calls = [];
-                Asset.retrieve = async (retrieveDir, _, __, key) => {
-                    if (retrieveDir) {
-                        calls.push(key);
-                        throw new Error(
-                            key === 'auth' ? 'Client authentication failed. Test' : 'other error'
-                        );
-                    }
-                    return { metadata: {}, type: 'asset' };
-                };
-                Journey.retrieve = async () => {
-                    calls.push('journey');
-                    return { metadata: {}, type: 'journey' };
-                };
-                let response;
-                try {
-                    response = await testUtils.runCapturing('error', () =>
+        const authError = 'Client authentication failed. Test';
+
+        for (const isCacheFilled of [true, false]) {
+            it(`should not start anything else if the authentication failed for the first key; cache filled: ${isCacheFilled}`, async () => {
+                const { result, calls, messages } = await captureAssetRetrieve(
+                    () =>
                         handler.retrieve(BU, {
-                            'asset-block': [...failures, 'neverUsed'],
+                            'asset-block': ['key1', 'key2', 'key3'],
                             'asset-mobile': null,
                             journey: null,
-                        })
-                    );
-                } finally {
-                    Asset.retrieve = retrieve;
-                    Journey.retrieve = retrieveJourney;
-                }
-                assert.deepEqual(calls, failures);
-                assert.deepEqual(response.messages, ['Client authentication failed. Test']);
+                        }),
+                    {
+                        errors: { key1: authError },
+                        failsBeforeCaching: isCacheFilled ? [] : ['key1'],
+                    }
+                );
+                assert.deepEqual(calls, ['start key1', 'fail key1']);
+                assert.deepEqual(messages, [authError]);
+                assert.notProperty(result[BU], 'asset');
+                assert.notProperty(result[BU], 'journey');
             });
         }
+
+        for (const errors of [
+            { key2: authError },
+            { key2: authError, key3: 'other error' },
+            { key1: 'other error', key3: authError },
+        ]) {
+            it(`should wait for started keys and then stop if the authentication failed in parallel: ${Object.keys(errors).join(', ')}`, async () => {
+                const { result, calls, messages } = await captureAssetRetrieve(
+                    () =>
+                        handler.retrieve(BU, {
+                            'asset-block': ['key1', 'key2', 'key3', 'key4'],
+                            'asset-mobile': null,
+                            journey: null,
+                        }),
+                    { errors, delays: { key3: 50, key4: 100 } }
+                );
+                const getEnd = (key) => (errors[key] ? 'fail ' : 'end ') + key;
+                assert.deepEqual(calls, [
+                    'start key1',
+                    getEnd('key1'),
+                    'start key2',
+                    'start key3',
+                    'start key4',
+                    getEnd('key2'),
+                    getEnd('key3'),
+                    'end key4',
+                ]);
+                assert.deepEqual(messages, [authError]);
+                assert.notProperty(result[BU], 'asset');
+                assert.notProperty(result[BU], 'journey');
+                assert.sameMembers(
+                    Object.keys(cache.getCache().asset),
+                    ['key1', 'key2', 'key3', 'key4'].filter((key) => !errors[key]),
+                    'successful results should be in the cache'
+                );
+            });
+        }
+
+        it('should retrieve all others if one key failed in parallel and log its error', async () => {
+            const { result, calls, messages } = await captureAssetRetrieve(
+                () =>
+                    handler.retrieve(BU, {
+                        'asset-block': ['key1', 'key2', 'key3'],
+                        'asset-mobile': null,
+                    }),
+                { errors: { key2: 'key not available' }, delays: { key3: 50 } }
+            );
+            assert.deepEqual(calls, [
+                'start key1',
+                'end key1',
+                'start key2',
+                'start key3',
+                'fail key2',
+                'end key3',
+                'start mobile',
+                'end mobile',
+            ]);
+            assert.deepEqual(messages, [' - Retrieving asset failed: key not available']);
+            assert.notProperty(result[BU], 'asset');
+            assert.sameMembers(Object.keys(cache.getCache().asset), ['key1', 'key3', 'mobile']);
+        });
+
+        it('should retrieve the next key alone until one of them filled the cache', async () => {
+            const { calls, messages } = await captureAssetRetrieve(
+                () => handler.retrieve(BU, { asset: ['key1', 'key2', 'key3', 'key4', 'key5'] }),
+                {
+                    errors: { key1: 'first error', key2: 'second error', key3: 'third error' },
+                    failsBeforeCaching: ['key1', 'key2'],
+                }
+            );
+            assert.deepEqual(calls, [
+                'start key1',
+                'fail key1',
+                'start key2',
+                'fail key2',
+                // failed but filled the cache
+                'start key3',
+                'fail key3',
+                'start key4',
+                'start key5',
+                'end key4',
+                'end key5',
+            ]);
+            assert.deepEqual(messages, [' - Retrieving asset failed: first error']);
+        });
 
         it('should load all self-linked subtypes again if shared assets could not be cached', async () => {
             const { requestSubType } = Asset;
@@ -556,16 +732,23 @@ describe('Retriever: requested and dependent asset subtypes', function () {
                     isFirstShared = false;
                     throw new Error('shared assets not available');
                 }
+                if (key && key !== BLOCK_KEY) {
+                    return [];
+                }
                 return requestSubType.call(Asset, subType, retrieveDir, key, loadShared);
             };
             try {
-                await handler.retrieve(BU, { 'asset-block': [BLOCK_KEY], 'asset-mobile': null });
+                await handler.retrieve(BU, {
+                    'asset-block': ['key1', BLOCK_KEY, 'key2', 'key3'],
+                    'asset-mobile': null,
+                });
             } finally {
                 Asset.requestSubType = requestSubType;
             }
             assert.deepEqual(getAssetQueries(), [
                 ...SELFLINKED_QUERIES.filter((query) => query.startsWith('light')),
                 ...SELFLINKED_QUERIES,
+                `full customerKey=${BLOCK_KEY}`,
                 'full mobile',
             ]);
         });
