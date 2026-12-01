@@ -20,24 +20,57 @@ const REST_ERROR = { message: 'key already exists' };
 /** @type {Object.<string, object>} */
 const originalStatics = {};
 
+const originalPostChangeKeyTasks = MetadataType._postChangeKeyTasks;
+/** @type {Promise.<void>[]} */
+const cleanups = [];
+
 /**
  * loads all files that were saved for the given key
  *
- * @param {string} type metadata type
+ * @param {string} dir directory to search, including its subdirectories
  * @param {string} key customer key
  * @returns {Promise.<Object.<string, string>>} file path => content
  */
-async function getFiles(type, key) {
+async function getFiles(dir, key) {
     /** @type {Object.<string, string>} */
     const files = {};
-    const dir = `${RETRIEVE_DIR}/${type}`;
-    for (const entry of await File.readdir(dir, { recursive: true })) {
-        const file = entry.toString();
-        if (file.includes(key + '.')) {
-            files[file] = await File.readFile(`${dir}/${file}`, 'utf8');
+    // readdir's "recursive" option looks for subdirectories on the real disk, even with mock-fs
+    for (const entry of await File.readdir(dir, { withFileTypes: true })) {
+        const path = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) {
+            Object.assign(files, await getFiles(path, key));
+        } else if (entry.name.startsWith(key + '.')) {
+            files[path] = await File.readFile(path, 'utf8');
         }
     }
     return files;
+}
+
+/**
+ * runs the original MetadataType._postChangeKeyTasks and remembers its promise
+ *
+ * @this {typeof MetadataType}
+ * @param {object} metadataEntry updated item
+ * @param {boolean} [keepMap] see original
+ * @returns {Promise.<void>} -
+ */
+function trackCleanup(metadataEntry, keepMap) {
+    const cleanup = originalPostChangeKeyTasks.call(this, metadataEntry, keepMap);
+    cleanups.push(cleanup);
+    return cleanup;
+}
+
+/**
+ * waits for all cleanups, because Automation itself does not wait for them.
+ * Every successful update has to start one, even if there is nothing to clean up.
+ * If one never ends, the timeout of the test is reached
+ *
+ * @param {number} successfulUpdates expected number of successful updates
+ * @returns {Promise.<void>} -
+ */
+async function waitForCleanups(successfulUpdates) {
+    assert.lengthOf(cleanups, successfulUpdates, 'number of successful updates');
+    await Promise.all(cleanups);
 }
 
 /**
@@ -129,34 +162,69 @@ async function runUpdates(type, metadataMap, order, failingKey) {
             : Type.update(items[key].after, items[key].before));
         assert.equal(response === null, key === failingKey, 'response for ' + key);
     }
-    // Automation does not wait until its files are removed
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitForCleanups(order.filter((key) => key !== failingKey).length);
 }
 
 describe('MetadataType: change key', () => {
     beforeEach(() => {
         testUtils.mockSetup();
         Util.changedKeysMap = {};
+        cleanups.length = 0;
+        MetadataType._postChangeKeyTasks = trackCleanup;
     });
 
     afterEach(() => {
+        MetadataType._postChangeKeyTasks = originalPostChangeKeyTasks;
         testUtils.mockReset();
         Util.changedKeysMap = {};
     });
 
     describe('deploy', () => {
-        for (const [type, key, patchUrl] of [
-            ['query', 'testExisting_query', '/automation/v1/queries/'],
-            ['asset', 'testExisting_asset_htmlblock', '/asset/v1/content/assets/'],
-            ['automation', 'testExisting_automation', '/automation/v1/automations/'],
-            ['dataExtension', 'testExisting_dataExtension'],
-            ['senderProfile', 'testExisting_senderProfile'],
+        for (const { type, key, files, patchUrl } of [
+            {
+                type: 'query',
+                key: 'testExisting_query',
+                files: ['query/*.query-meta.json', 'query/*.query-meta.sql'],
+                patchUrl: '/automation/v1/queries/',
+            },
+            {
+                type: 'asset',
+                key: 'testExisting_asset_htmlblock',
+                files: [
+                    'asset/block/*.asset-block-meta.html',
+                    'asset/block/*.asset-block-meta.json',
+                ],
+                patchUrl: '/asset/v1/content/assets/',
+            },
+            {
+                type: 'automation',
+                key: 'testExisting_automation',
+                files: ['automation/*.automation-doc.md', 'automation/*.automation-meta.json'],
+                patchUrl: '/automation/v1/automations/',
+            },
+            {
+                type: 'dataExtension',
+                key: 'testExisting_dataExtension',
+                files: [
+                    'dataExtension/*.dataExtension-doc.md',
+                    'dataExtension/*.dataExtension-meta.json',
+                ],
+            },
+            {
+                type: 'senderProfile',
+                key: 'testExisting_senderProfile',
+                files: ['senderProfile/*.senderProfile-meta.json'],
+            },
         ]) {
             it(`${type}: Should keep old files and cache entry if the only update failed`, async () => {
                 // GIVEN
                 await handler.retrieve(BU, [type], [key]);
-                const filesBefore = await getFiles(type, key);
-                assert.isNotEmpty(filesBefore, 'retrieve should have saved files');
+                const filesBefore = await getFiles(`${RETRIEVE_DIR}/${type}`, key);
+                assert.sameMembers(
+                    Object.keys(filesBefore),
+                    files.map((file) => `${RETRIEVE_DIR}/${file.replace('*', key)}`),
+                    'files saved by retrieve'
+                );
                 if (patchUrl) {
                     testUtils.mockRESTError(patchUrl, 400, REST_ERROR, 'patch');
                 } else {
@@ -174,8 +242,9 @@ describe('MetadataType: change key', () => {
                 handler.setOptions({ changeKeyValue: NEW, fromRetrieve: true });
                 const deployed = await handler.deploy(BU, [type], [key]);
                 // THEN
+                await waitForCleanups(0);
                 assert.isEmpty(deployed[BU][type], 'update should have failed');
-                assert.deepEqual(await getFiles(type, key), filesBefore);
+                assert.deepEqual(await getFiles(`${RETRIEVE_DIR}/${type}`, key), filesBefore);
                 assert.exists(cache.getByKey(type, key), 'old key should still be cached');
                 assert.notExists(cache.getByKey(type, NEW), 'new key should not be cached');
                 assert.isEmpty(Util.changedKeysMap[type] || {});
@@ -193,15 +262,16 @@ describe('MetadataType: change key', () => {
                 query.description = takenKey;
                 await File.writeFile(path, JSON.stringify(query));
             }
-            const filesBefore = await getFiles('query', key);
+            const filesBefore = await getFiles(`${RETRIEVE_DIR}/query`, key);
             assert.lengthOf(Object.keys(filesBefore), 2, 'json and sql should have been saved');
             testUtils.mockRESTError('094dat_fixKeys', 400, REST_ERROR, 'patch');
             // WHEN
             handler.setOptions({ changeKeyField: 'description', fromRetrieve: true });
             const deployed = await handler.deploy(BU, ['query'], [key, takenKey]);
             // THEN
+            await waitForCleanups(1);
             assert.deepEqual(Object.keys(deployed[BU].query), [takenKey]);
-            assert.deepEqual(await getFiles('query', key), filesBefore);
+            assert.deepEqual(await getFiles(`${RETRIEVE_DIR}/query`, key), filesBefore);
             assert.equal(cache.getByKey('query', key)?.key, key);
             assert.equal(cache.getByKey('query', takenKey)?.key, takenKey);
         });
@@ -363,6 +433,7 @@ describe('MetadataType: change key', () => {
                 Asset.postDeployTasks = async () => {};
                 handler.setOptions({ changeKeyField: descriptionField });
                 await MetadataType.upsert.call(Asset, metadataMap, 'deploy', true);
+                await Promise.all(cleanups);
 
                 assert.isTrue(await File.pathExists(getFile('asset', OLD)), 'file of OLD');
                 assert.equal(cache.getByKey('asset', OLD)?.id, 'id of ' + OLD);
