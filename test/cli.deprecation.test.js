@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { Util } from '../lib/util/util.js';
 
 const repository = path.resolve(import.meta.dirname, '..');
 
@@ -11,6 +12,16 @@ const repository = path.resolve(import.meta.dirname, '..');
  * @property {number|string|null} exitCode exit code set by the command
  */
 
+/** replaces all Mcdev command methods, preventing live operations; expects the variable "calls" */
+const stubCommands = `
+    import Mcdev from './lib/index.js';
+    for (const name of Object.getOwnPropertyNames(Mcdev)) {
+        if (typeof Mcdev[name] === 'function' && !['setOptions', 'setLoggingLevel', 'setSkipInteraction', 'metadataToTypeKey'].includes(name)) {
+            Mcdev[name] = (...args) => { calls.push([name, ...args]); };
+        }
+    }
+`;
+
 /**
  * Parse argument lists with the real CLI while all Mcdev command methods are replaced, preventing live operations.
  * Output goes through the real logger. All lists share one process; hence, level and exit code are reset in between.
@@ -20,14 +31,8 @@ const repository = path.resolve(import.meta.dirname, '..');
  */
 function runCli(argsList) {
     const script = String.raw`
-        import Mcdev from './lib/index.js';
-        import { Util } from './lib/util/util.js';
+        ${stubCommands}
         let calls;
-        for (const name of Object.getOwnPropertyNames(Mcdev)) {
-            if (typeof Mcdev[name] === 'function' && !['setOptions', 'setLoggingLevel', 'setSkipInteraction', 'metadataToTypeKey'].includes(name)) {
-                Mcdev[name] = (...args) => { calls.push([name, ...args]); };
-            }
-        }
         const write = process.stdout.write.bind(process.stdout);
         const results = [];
         let output;
@@ -59,7 +64,7 @@ function runCli(argsList) {
 
 const typeAndKey = ['cred/bu', 'query', 'key1,key2'];
 const notice =
-    " 💥 'selecting TYPE and KEY without --metadata (-m)' is deprecated and will be sunset in a future version. Please use --metadata TYPE or --metadata TYPE:KEY (repeat --metadata for each type or key, no comma-separated lists)";
+    " 💥 'selecting TYPE and KEY without -m' is deprecated and will be sunset in a future version. Please use -m TYPE or -m TYPE:KEY (repeat -m for each type or key, no comma-separated lists)";
 
 /**
  * @typedef {object} AffectedCommand
@@ -106,6 +111,34 @@ const affectedCommands = [
         expectedArgs: ['list', 'query', ['key1', 'key2']],
     },
 ];
+
+describe('CLI check for TYPE', function () {
+    this.timeout(30000);
+
+    for (const command of ['execute', 'schedule', 'pause', 'stop', 'fixKeys']) {
+        it(`recommends -m if ${command} is used without TYPE and --metadata`, () => {
+            const script = `
+                ${stubCommands}
+                const calls = { push: () => console.log('COMMAND WAS RUN') };
+                process.argv = [process.execPath, 'mcdev', '${command}', 'cred/bu'];
+                await import('./lib/cli.js');
+            `;
+            const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+                cwd: repository,
+                encoding: 'utf8',
+                timeout: 20000,
+            });
+            assert.equal(result.status, 1);
+            assert.ok(
+                result.stderr.includes(
+                    'Error: Please specify the metadata via -m TYPE or -m TYPE:KEY'
+                ),
+                result.stderr
+            );
+            assert.doesNotMatch(result.stdout, /COMMAND WAS RUN/);
+        });
+    }
+});
 
 describe('CLI deprecation notice for TYPE and KEY without --metadata', function () {
     this.timeout(30000);
@@ -180,6 +213,19 @@ describe('CLI deprecation notice for TYPE and KEY without --metadata', function 
             assert.deepEqual(notices, []);
             assert.deepEqual(calls, [['retrieve', 'cred/bu', { query: null, script: null }]]);
         }
+    });
+
+    it('generated -m parameters select the same subtype and keys when run', () => {
+        const typeKeyCombo = { 'asset-block': ['key1', 'key 2'], query: ['key3'] };
+        const cliParameters = Util.convertTypeKeyToCli(typeKeyCombo);
+        assert.equal(cliParameters, '-m "asset-block:key1" -m "asset-block:key 2" -m "query:key3"');
+        // split like a shell: spaces inside of quotes are kept and the quotes are removed
+        const args = cliParameters
+            .match(/"[^"]*"|[^ ]+/g)
+            .map((parameter) => parameter.replaceAll('"', ''));
+        const [{ notices, calls }] = runCli([['retrieve', 'cred/bu', ...args]]);
+        assert.deepEqual(notices, []);
+        assert.deepEqual(calls, [['retrieve', 'cred/bu', typeKeyCombo]]);
     });
 
     it('is not shown without TYPE or if the command does not offer --metadata', () => {

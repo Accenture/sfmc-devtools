@@ -23,6 +23,21 @@ describe('GENERAL', () => {
     });
 
     describe('ReplaceContentBlockByX ================', () => {
+        it('Should recommend a deploy command with one quoted -m per key after skipping deploy', async () => {
+            handler.setOptions({ skipDeploy: true });
+
+            // WHEN
+            const { messages } = await testUtils.runCapturing('info', () =>
+                handler.replaceCbReference('testInstance/testBU', { asset: null }, 'id')
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'command should not have thrown an error');
+            assert.include(
+                messages,
+                '    mcdev d testInstance/testBU -m "asset:testExisting_htmlblock1" -m "asset:testExisting_htmlblock 3 spaces" -m "asset:testExisting_email_block_refresh" -m "asset:testExisting_asset_message" -m "asset:testExisting_mobilePush_asset_DEV" --fromRetrieve'
+            );
+        });
+
         describe('with types specified ================', () => {
             it('Should replace references with ContentBlockByName w/o deploy', async () => {
                 handler.setOptions({ skipDeploy: true });
