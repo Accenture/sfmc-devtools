@@ -1229,6 +1229,84 @@ describe('type: journey', function () {
             });
         }
 
+        it('Should not send r__dataExtension_key of an UPDATECONTACTDATA activity without a resolved field', async () => {
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+            cache.setMetadata('dataExtension', {
+                someDe: { ObjectID: 'someDeId', CustomerKey: 'someDe' },
+            });
+            const contactField = { r__dataExtension_key: 'someDe', field: 'someFieldId' };
+            await journeyTestAccess._preDeployTasks_activities({
+                activities: [
+                    {
+                        type: 'UPDATECONTACTDATA',
+                        arguments: { activityData: { updateContactFields: [contactField] } },
+                    },
+                ],
+            });
+            assert.deepEqual(/** @type {ReturnType<JSON['parse']>} */ (contactField), {
+                dataExtensionId: 'someDeId',
+                field: 'someFieldId',
+            });
+        });
+
+        it('Should define all r__ fields as neither createable nor updateable', () => {
+            const fields = Journey.definition.fields;
+            const referenceFields = Object.keys(fields).filter((field) => field.includes('r__'));
+            assert.isNotEmpty(referenceFields);
+            for (const field of referenceFields) {
+                assert.isFalse(fields[field].isCreateable, `${field} must not be createable`);
+                assert.isFalse(fields[field].isUpdateable, `${field} must not be updateable`);
+            }
+        });
+
+        for (const method of ['removeNotCreateableFields', 'removeNotUpdateableFields']) {
+            it(`Should remove r__ fields before the request via ${method} but keep them in templates`, () => {
+                const configurationArguments = {
+                    r__asset_name_readOnly: 'assetName',
+                    r__mobileCode_key: 'code',
+                    r__mobileKeyword_key: { current: 'code.KEYWORD', next: 'code.NEXT' },
+                    r__mobileMessage_key: 'messageKey',
+                    r__mobileMessage_name: 'messageName',
+                    r__mobilePush_key: 'pushKey',
+                    r__mobilePush_name: 'pushName',
+                    r__mobilePushApp_key: 'appKey',
+                    r__mobilePushApp_name: 'appName',
+                };
+                const metadata = {
+                    activities: [
+                        { type: 'PUSHNOTIFICATIONACTIVITY', configurationArguments },
+                        {
+                            type: 'SMSSYNC',
+                            configurationArguments: { r__asset_key: 'assetKey', assetId: 1 },
+                        },
+                        {
+                            type: 'EMAILV2',
+                            configurationArguments: {
+                                triggeredSend: { r__email_name: 'emailName', emailId: 2 },
+                            },
+                        },
+                    ],
+                    triggers: [{ metaData: { r__dataExtension_key: 'deKey' } }],
+                };
+                const template = structuredClone(metadata);
+                Journey.keepTemplateFields(/** @type {ReturnType<JSON['parse']>} */ (template));
+                assert.deepEqual(template, metadata, 'templates should keep the references');
+
+                Journey[method](metadata);
+                assert.deepEqual(/** @type {ReturnType<JSON['parse']>} */ (metadata), {
+                    activities: [
+                        { type: 'PUSHNOTIFICATIONACTIVITY', configurationArguments: {} },
+                        { type: 'SMSSYNC', configurationArguments: { assetId: 1 } },
+                        {
+                            type: 'EMAILV2',
+                            configurationArguments: { triggeredSend: { emailId: 2 } },
+                        },
+                    ],
+                    triggers: [{ metaData: {} }],
+                });
+            });
+        }
+
         it('Should keep the messageId of a journey-owned mobileMessage when the SMS activity has no asset', async () => {
             cache.initCache({ mid: 9999999, eid: 1111111 });
             cache.setMetadata('journey', {});
@@ -1759,6 +1837,12 @@ describe('type: journey', function () {
                         (activity) => activity.type === 'PUSHNOTIFICATIONACTIVITY'
                     );
                     assert.equal(pushActivity.configurationArguments.pushMessageId, 'MTk6MTE0OjA');
+                    assert.isEmpty(
+                        Object.keys(pushActivity.configurationArguments).filter((field) =>
+                            field.startsWith('r__')
+                        ),
+                        'r__ fields must not be sent'
+                    );
                     assert.equal(
                         pushActivity.configurationArguments.application.id,
                         '7d00d57d-0d94-4a5d-85bd-b51a47ba1b9f',
