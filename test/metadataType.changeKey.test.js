@@ -173,47 +173,52 @@ describe('MetadataType: change key', () => {
         MetadataType._postChangeKeyTasks = trackCleanup;
     });
 
-    afterEach(() => {
-        MetadataType._postChangeKeyTasks = originalPostChangeKeyTasks;
+    afterEach(async () => {
+        // a cleanup that is still running needs the mocks; otherwise it could reach the real file system
+        await Promise.allSettled(cleanups);
         testUtils.mockReset();
+        MetadataType._postChangeKeyTasks = originalPostChangeKeyTasks;
+        for (const type of Object.keys(originalStatics)) {
+            Object.assign(MetadataTypeInfo[type], originalStatics[type]);
+            delete originalStatics[type];
+        }
         Util.changedKeysMap = {};
     });
 
     describe('deploy', () => {
-        for (const { type, key, files, patchUrl } of [
+        for (const { type, key, dir, suffixes, patchUrl } of [
             {
                 type: 'query',
                 key: 'testExisting_query',
-                files: ['query/*.query-meta.json', 'query/*.query-meta.sql'],
+                dir: 'query',
+                suffixes: ['.query-meta.json', '.query-meta.sql'],
                 patchUrl: '/automation/v1/queries/',
             },
             {
                 type: 'asset',
                 key: 'testExisting_asset_htmlblock',
-                files: [
-                    'asset/block/*.asset-block-meta.html',
-                    'asset/block/*.asset-block-meta.json',
-                ],
+                dir: 'asset/block',
+                suffixes: ['.asset-block-meta.html', '.asset-block-meta.json'],
                 patchUrl: '/asset/v1/content/assets/',
             },
             {
                 type: 'automation',
                 key: 'testExisting_automation',
-                files: ['automation/*.automation-doc.md', 'automation/*.automation-meta.json'],
+                dir: 'automation',
+                suffixes: ['.automation-doc.md', '.automation-meta.json'],
                 patchUrl: '/automation/v1/automations/',
             },
             {
                 type: 'dataExtension',
                 key: 'testExisting_dataExtension',
-                files: [
-                    'dataExtension/*.dataExtension-doc.md',
-                    'dataExtension/*.dataExtension-meta.json',
-                ],
+                dir: 'dataExtension',
+                suffixes: ['.dataExtension-doc.md', '.dataExtension-meta.json'],
             },
             {
                 type: 'senderProfile',
                 key: 'testExisting_senderProfile',
-                files: ['senderProfile/*.senderProfile-meta.json'],
+                dir: 'senderProfile',
+                suffixes: ['.senderProfile-meta.json'],
             },
         ]) {
             it(`${type}: Should keep old files and cache entry if the only update failed`, async () => {
@@ -222,7 +227,7 @@ describe('MetadataType: change key', () => {
                 const filesBefore = await getFiles(`${RETRIEVE_DIR}/${type}`, key);
                 assert.sameMembers(
                     Object.keys(filesBefore),
-                    files.map((file) => `${RETRIEVE_DIR}/${file.replace('*', key)}`),
+                    suffixes.map((suffix) => `${RETRIEVE_DIR}/${dir}/${key}${suffix}`),
                     'files saved by retrieve'
                 );
                 if (patchUrl) {
@@ -280,13 +285,6 @@ describe('MetadataType: change key', () => {
     describe('update', () => {
         beforeEach(() => {
             cache.initCache({ mid: 9999999, eid: 1111111 });
-        });
-
-        afterEach(() => {
-            for (const type of Object.keys(originalStatics)) {
-                Object.assign(MetadataTypeInfo[type], originalStatics[type]);
-                delete originalStatics[type];
-            }
         });
 
         for (const type of ['query', 'asset', 'automation', 'dataExtension', 'senderProfile']) {
