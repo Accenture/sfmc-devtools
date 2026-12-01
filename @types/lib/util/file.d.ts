@@ -184,6 +184,14 @@ declare const FileFs: typeof fs & {
      */
     saveConfigFile(properties: Mcdevrc, version?: string): Promise<boolean>;
     /**
+     * helper for {@link File.saveConfigFile}, applying the project's Prettier layout to the config file.
+     * Independent of options.formatOnSave and --no-format because these control the formatting of metadata
+     *
+     * @param {string} content stringified config
+     * @returns {Promise.<string>} formatted string; original string if it cannot be or should not be formatted
+     */
+    _formatConfigFile(content: string): Promise<string>;
+    /**
      * Initalises Prettier formatting lib async.
      *
      * @param {string} [filetype] filetype ie. JSON or SSJS
