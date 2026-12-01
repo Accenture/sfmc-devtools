@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { mock } from 'node:test';
 import * as chai from 'chai';
 const assert = chai.assert;
 const expect = chai.expect;
@@ -17,6 +19,21 @@ const DEFAULT_PROPERTIES = {
         formatOnSave: true,
         formatErrorLog: false,
     },
+};
+
+/**
+ * helper that checks the layout with the config of the project
+ *
+ * @param {string} content file content
+ * @returns {Promise.<boolean>} true if Prettier would not change the content
+ */
+const isPretty = async (content) => {
+    const { prettier, prettierPluginSfmc } = await File._loadPrettierModules();
+    await prettier.clearConfigCache();
+    const filepath = path.resolve(Util.configFileName);
+    const options = await prettier.resolveConfig(filepath, { editorconfig: true });
+    const plugins = options.plugins?.includes('prettier-plugin-sfmc') ? [prettierPluginSfmc] : [];
+    return prettier.check(content, { ...options, filepath, plugins });
 };
 
 describe('FORMATTER', () => {
@@ -390,7 +407,7 @@ describe('FORMATTER', () => {
         const upgradeAuthFileOriginal = InitConfig.upgradeAuthFile;
         const createIdeConfigFilesOriginal = InitConfig.createIdeConfigFiles;
         const installDependenciesOriginal = InitNpm.installDependencies;
-        const writeJSONToFileOriginal = File.writeJSONToFile;
+        const writeToFileOriginal = File.writeToFile;
         const loggerInfoOriginal = Util.logger.info;
         const infoLogs = [];
 
@@ -399,7 +416,7 @@ describe('FORMATTER', () => {
         InitConfig.upgradeAuthFile = async () => true;
         InitConfig.createIdeConfigFiles = async () => true;
         InitNpm.installDependencies = async () => true;
-        File.writeJSONToFile = async () => false;
+        File.writeToFile = async () => false;
         Util.logger.info = (message) => {
             infoLogs.push(message);
             return Util.logger;
@@ -413,7 +430,7 @@ describe('FORMATTER', () => {
             InitConfig.upgradeAuthFile = upgradeAuthFileOriginal;
             InitConfig.createIdeConfigFiles = createIdeConfigFilesOriginal;
             InitNpm.installDependencies = installDependenciesOriginal;
-            File.writeJSONToFile = writeJSONToFileOriginal;
+            File.writeToFile = writeToFileOriginal;
             Util.logger.info = loggerInfoOriginal;
         }
 
@@ -538,5 +555,215 @@ describe('FORMATTER', () => {
         ]);
         assert.include(npmDependencies, 'prettier-plugin-sfmc');
         assert.notInclude(npmDependencies, 'prettier-plugin-sql');
+    });
+
+    describe('saveConfigFile', () => {
+        const PREVIOUS_VERSION = '1.2.3';
+        let properties;
+
+        /**
+         * helper that returns the layout of the config file if it is not formatted
+         *
+         * @returns {string} file content
+         */
+        const unformatted = () => JSON.stringify(properties, null, 4) + '\n';
+
+        /**
+         * helper that saves the config and checks that no data was changed
+         *
+         * @returns {Promise.<string>} content of the saved config file
+         */
+        const saveAndRead = async () => {
+            assert.equal(await File.saveConfigFile(properties), true);
+            assert.equal(properties.version, Util.packageJsonMcdev.version);
+            const saved = await File.readFile(Util.configFileName, 'utf8');
+            assert.deepEqual(JSON.parse(saved), properties);
+            return saved;
+        };
+
+        /**
+         * helper that tries to save the config and checks how the error was handled
+         *
+         * @returns {Promise.<void>} -
+         */
+        const assertSaveFails = async () => {
+            const before = await File.readFile(Util.configFileName, 'utf8');
+            properties.version = PREVIOUS_VERSION;
+
+            const { result, messages } = await testUtils.runCapturing('error', () => {
+                Util.startLogger(true);
+                return File.saveConfigFile(properties);
+            });
+
+            assert.equal(result, false);
+            assert.equal(properties.version, PREVIOUS_VERSION);
+            assert.lengthOf(messages, 1);
+            assert.include(messages[0], ':: error | ');
+            assert.equal(await File.readFile(Util.configFileName, 'utf8'), before);
+        };
+
+        beforeEach(async () => {
+            for (const name of ['.editorconfig', '.prettierignore']) {
+                await File.copyFile(`boilerplate/files/${name}`, name);
+            }
+            properties = await File.readJSON('boilerplate/config.json');
+            // too long for Prettier's default printWidth but not for the one of prettier-plugin-sfmc
+            properties.metaDataTypes.retrieve = [
+                'asset',
+                'automation',
+                'dataExtension',
+                'journey',
+                'query',
+                'script',
+            ];
+        });
+
+        afterEach(() => {
+            mock.restoreAll();
+        });
+
+        it('matches the layout of Prettier with the boilerplate config', async () => {
+            const saved = await saveAndRead();
+
+            assert.include(saved, '\n        "templateBuilds": ["retrieve/", "deploy/"]\n');
+            assert.include(
+                saved,
+                '\n        "retrieve": ["asset", "automation", "dataExtension", "journey", "query", "script"],\n'
+            );
+            assert.equal(await isPretty(saved), true);
+            assert.equal(await isPretty(unformatted()), false);
+        });
+
+        it('formats independently of the settings for metadata', async () => {
+            config.properties.options.formatOnSave = false;
+            Util.OPTIONS.format = false;
+
+            assert.equal(await isPretty(await saveAndRead()), true);
+        });
+
+        it('uses the indentation of .editorconfig', async () => {
+            const editorconfig = await File.readFile('.editorconfig', 'utf8');
+            await File.writeFile(
+                '.editorconfig',
+                editorconfig.replace('indent_size = 4', 'indent_size = 2')
+            );
+            const saved = await saveAndRead();
+
+            assert.include(saved, '\n    "templateBuilds": ["retrieve/", "deploy/"]\n');
+            assert.equal(await isPretty(saved), true);
+        });
+
+        it('formats with .prettierrc only', async () => {
+            await File.unlink('.editorconfig');
+            const saved = await saveAndRead();
+
+            assert.include(saved, '\n        "templateBuilds": ["retrieve/", "deploy/"]\n');
+            assert.equal(await isPretty(saved), true);
+        });
+
+        it('formats with .editorconfig only and without our plugin', async () => {
+            await File.unlink('.prettierrc');
+            const saved = await saveAndRead();
+
+            assert.include(saved, '\n        "templateBuilds": ["retrieve/", "deploy/"]\n');
+            assert.include(saved, '\n        "retrieve": [\n            "asset",\n');
+            assert.equal(await isPretty(saved), true);
+        });
+
+        it('does not load our plugin from the project', async () => {
+            const modules = await File._loadPrettierModules();
+            const prettier = { ...modules.prettier };
+            mock.method(File, '_loadPrettierModules', async () => ({ ...modules, prettier }));
+            const format = mock.method(prettier, 'format');
+            const getFileInfo = mock.method(prettier, 'getFileInfo');
+
+            assert.include(await saveAndRead(), '"templateBuilds": ["retrieve/", "deploy/"]');
+            assert.equal(getFileInfo.mock.calls[0].arguments[1].resolveConfig, false);
+            const { plugins } = format.mock.calls[0].arguments[1];
+            assert.lengthOf(plugins, 1);
+            assert.equal(plugins[0], modules.prettierPluginSfmc);
+        });
+
+        it('picks up config files that were created after the previous save', async () => {
+            const prettierrc = await File.readFile('.prettierrc', 'utf8');
+            const editorconfig = await File.readFile('.editorconfig', 'utf8');
+            await File.unlink('.prettierrc');
+            await File.unlink('.editorconfig');
+            assert.equal(await saveAndRead(), unformatted());
+
+            await File.writeFile('.prettierrc', prettierrc);
+            await File.writeFile('.editorconfig', editorconfig);
+            assert.equal(await isPretty(await saveAndRead()), true);
+        });
+
+        it('does not change the layout of other JSON files', async () => {
+            assert.equal(await File.writeJSONToFile('', 'other', properties), true);
+            assert.equal(await File.readFile('other.json', 'utf8'), unformatted());
+        });
+
+        describe('keeps the default layout if', () => {
+            it('there is no Prettier config', async () => {
+                await File.unlink('.prettierrc');
+                await File.unlink('.editorconfig');
+                assert.equal(await saveAndRead(), unformatted());
+            });
+
+            it('the Prettier config is broken', async () => {
+                await File.writeFile('.prettierrc', '{broken');
+                assert.equal(await saveAndRead(), unformatted());
+            });
+
+            it('another plugin is not installed', async () => {
+                await File.writeFile(
+                    '.prettierrc',
+                    JSON.stringify({ plugins: ['prettier-plugin-not-installed'] })
+                );
+                assert.equal(await saveAndRead(), unformatted());
+            });
+
+            it('Prettier cannot be loaded', async () => {
+                mock.method(File, '_loadPrettierModules', async () => {
+                    throw new Error('not found');
+                });
+                assert.equal(await saveAndRead(), unformatted());
+            });
+
+            it('Prettier would create invalid JSON', async () => {
+                await File.writeFile(
+                    '.prettierrc',
+                    JSON.stringify({
+                        quoteProps: 'as-needed',
+                        overrides: [{ files: '*.json', options: { parser: 'json5' } }],
+                    })
+                );
+                assert.equal(await saveAndRead(), unformatted());
+            });
+
+            it('the config is listed in .prettierignore', async () => {
+                await File.appendFile('.prettierignore', Util.configFileName + '\n');
+                assert.equal(await saveAndRead(), unformatted());
+            });
+        });
+
+        describe('logs an error, returns false and restores the version if', () => {
+            it('the config cannot be converted to JSON', async () => {
+                properties.options.self = properties;
+                await assertSaveFails();
+            });
+
+            it('the folder cannot be created', async () => {
+                mock.method(File, 'ensureDir', async () => {
+                    throw new Error('no access');
+                });
+                await assertSaveFails();
+            });
+
+            it('the file cannot be written', async () => {
+                mock.method(File, 'writeFile', async () => {
+                    throw new Error('no access');
+                });
+                await assertSaveFails();
+            });
+        });
     });
 });
