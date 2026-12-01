@@ -353,7 +353,7 @@ declare class MetadataType {
      * helper for {@link MetadataType.updateREST} and {@link MetadataType.updateSOAP} that removes old files after the key was changed
      *
      * @param {MetadataTypeItem} metadataEntry a single metadata Entry
-     * @param {boolean} [keepMap] some types require to check the old-key new-key relationship in their postDeployTasks; currently used by dataExtension only
+     * @param {boolean} [keepMap] some types require to check the old-key new-key relationship in their postDeployTasks; currently used by automation and dataExtension
      * @returns {Promise.<void>} -
      */
     static _postChangeKeyTasks(metadataEntry: MetadataTypeItem, keepMap?: boolean): Promise<void>;
