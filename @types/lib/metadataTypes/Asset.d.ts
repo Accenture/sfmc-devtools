@@ -67,12 +67,11 @@ declare class Asset extends MetadataType {
         type: string;
     }>;
     /**
-     * helper for {@link Asset.retrieve}
+     * helper for {@link Asset.retrieve} and Retriever.retrieve
      *
-     * @private
      * @returns {string[]} AssetSubType array
      */
-    private static _getSubTypes;
+    static _getSubTypes(): string[];
     /**
      * Returns Order in which metadata needs to be retrieved/deployed and skips components with missing components
      *
