@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import * as testUtils from './utils.js';
 import '../lib/index.js';
 import DataExtension from '../lib/metadataTypes/DataExtension.js';
+import DataExtensionTemplate from '../lib/metadataTypes/DataExtensionTemplate.js';
+import Journey from '../lib/metadataTypes/Journey.js';
+import MobilePushApp from '../lib/metadataTypes/MobilePushApp.js';
 import { Util } from '../lib/util/util.js';
 
 // a non-string folder path makes the built-in noRootFolder rule throw (folderPath.includes is not a function)
@@ -58,5 +61,54 @@ describe('MetadataType.validation: a rule that throws', () => {
         Util.OPTIONS = { skipValidation: true };
         const result = await DataExtension.validation('deploy', brokenItem, 'deploy/cred/bu');
         assert.deepEqual(result, brokenItem);
+    });
+});
+
+describe('MetadataType.validation: noGuidKeys', () => {
+    const guid = '11111111-2222-3333-4444-555555555555';
+    const properties = /** @type {typeof Journey.properties} */ (
+        /** @type {unknown} */ ({
+            options: { validation: { deploy: { noGuidKeys: 'error' } } },
+        })
+    );
+    const types = [MobilePushApp, DataExtensionTemplate, Journey];
+    let options;
+    let originalProperties;
+
+    beforeEach(() => {
+        testUtils.mockSetup();
+        options = Util.OPTIONS;
+        originalProperties = types.map((type) => type.properties);
+        Util.OPTIONS = {};
+        for (const type of types) {
+            type.properties = properties;
+        }
+    });
+
+    afterEach(() => {
+        Util.OPTIONS = options;
+        for (const [index, type] of types.entries()) {
+            type.properties = originalProperties[index];
+        }
+        testUtils.mockReset();
+    });
+
+    it('does not report the GUID key of a mobilePushApp', async () => {
+        const item = { id: guid, name: 'app' };
+        const result = await MobilePushApp.validation('deploy', item, 'deploy/cred/bu');
+        assert.deepEqual(result, item);
+    });
+
+    it('does not report the GUID key of a dataExtensionTemplate', async () => {
+        const item = { CustomerKey: guid, Name: 'template' };
+        const result = await DataExtensionTemplate.validation('deploy', item, 'deploy/cred/bu');
+        assert.deepEqual(result, item);
+    });
+
+    it('still reports the GUID key of a type whose key can be chosen', async () => {
+        await assert.rejects(
+            Journey.validation('deploy', { key: guid, name: 'journey' }, 'deploy/cred/bu'),
+            /^Error: Please update the key to a readable value\. /
+        );
     });
 });
