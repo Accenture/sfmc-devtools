@@ -59,7 +59,7 @@ function runCli(argsList) {
 
 const typeAndKey = ['cred/bu', 'query', 'key1,key2'];
 const notice =
-    " 💥 'selecting TYPE and KEY without --metadata (-m)' is deprecated and will be sunset in a future version. Please use --metadata TYPE or --metadata TYPE:KEY";
+    " 💥 'selecting TYPE and KEY without --metadata (-m)' is deprecated and will be sunset in a future version. Please use --metadata TYPE or --metadata TYPE:KEY (repeat --metadata for each type or key, no comma-separated lists)";
 
 /**
  * @typedef {object} AffectedCommand
@@ -144,6 +144,41 @@ describe('CLI deprecation notice for TYPE and KEY without --metadata', function 
             assert.equal(calls.length, 1, command);
             assert.equal(calls[0][0], method);
             assert.deepEqual(calls[0][2], { query: ['key1'] }, command);
+        }
+    });
+
+    it('recommends a form that selects every key', () => {
+        const results = runCli(
+            affectedCommands.flatMap(({ command, positionals, others = [] }) => [
+                [
+                    command,
+                    positionals[0],
+                    ...others,
+                    '--metadata',
+                    'query:key1',
+                    '--metadata',
+                    'query:key2',
+                ],
+                [command, positionals[0], ...others, '-m', 'query:key1', 'query:key2'],
+            ])
+        );
+        for (const [index, { notices, calls }] of results.entries()) {
+            const { command, method = command } = affectedCommands[Math.floor(index / 2)];
+            assert.deepEqual(notices, [], command);
+            assert.equal(calls.length, 1, command);
+            assert.equal(calls[0][0], method);
+            assert.deepEqual(calls[0][2], { query: ['key1', 'key2'] }, command);
+        }
+    });
+
+    it('recommends a form that selects every type', () => {
+        const results = runCli([
+            ['retrieve', 'cred/bu', '--metadata', 'query', '--metadata', 'script'],
+            ['retrieve', 'cred/bu', '-m', 'query', 'script'],
+        ]);
+        for (const { notices, calls } of results) {
+            assert.deepEqual(notices, []);
+            assert.deepEqual(calls, [['retrieve', 'cred/bu', { query: null, script: null }]]);
         }
     });
 
