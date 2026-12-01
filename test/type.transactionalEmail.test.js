@@ -81,6 +81,19 @@ describe('type: transactionalEmail', () => {
             return;
         });
 
+        it('Should recommend a one-line command to retrieve auto-created journeys', async () => {
+            // WHEN
+            const { messages } = await testUtils.runCapturing('warn', () =>
+                handler.deploy('testInstance/testBU', ['transactionalEmail'], ['testNew_temail'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.include(
+                messages,
+                'Please download related journeys via: mcdev retrieve testInstance/testBU -m "journey:testNew_RANDOM_interaction"'
+            );
+        });
+
         it('Should NOT change the key during update with --changeKeyValue and instead fail due to missing support', async () => {
             // WHEN
             handler.setOptions({ changeKeyValue: 'updatedKey' });
