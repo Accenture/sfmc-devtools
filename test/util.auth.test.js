@@ -4,6 +4,7 @@ import SDK from 'sfmc-sdk';
 import { axiosInstance } from 'sfmc-sdk/util';
 import { createAuth } from '../lib/util/auth.js';
 import File from '../lib/util/file.js';
+import { Util } from '../lib/util/util.js';
 
 const authUrl = 'https://mct0l7nxfq2r988t1kxfy8sc4xxx.auth.marketingcloudapis.com/';
 
@@ -125,6 +126,42 @@ describe('AUTH SDK V4 BOUNDARY', () => {
         assert.deepEqual(stored.scope, ['email_read', 'email_send']);
         assert.deepEqual(fake.calls.set, [credential]);
         assert.equal(apiMock.history.post.length, 1);
+    });
+
+    it('guides the user to fix permissions and wait when scopes are missing', async () => {
+        const credential = 'sdk-v4-missing-scope';
+        const credentials = {
+            client_id: 'client-id',
+            client_secret: 'client-secret',
+            account_id: 123456,
+            auth_url: authUrl,
+            scope: ['email_read'],
+        };
+        const fake = createFakeStore();
+        const auth = createAuth({ sessionStore: fake.store, SDKConstructor: SDK });
+        Object.defineProperties(File, {
+            pathExists: { value: async () => false, writable: true },
+            writeJSONToFile: { value: async () => {}, writable: true },
+        });
+        apiMock.onPost('/v2/token').reply(200, {
+            access_token: 'fresh-token',
+            expires_in: 1200,
+            scope: 'email_read',
+        });
+        const originalWarn = Util.logger.warn;
+        const warnings = [];
+        Util.logger.warn = /** @type {any} */ (
+            (msg) => {
+                warnings.push(msg);
+            }
+        );
+        try {
+            await auth.saveCredential(credentials, credential);
+        } finally {
+            Util.logger.warn = originalWarn;
+        }
+        assert.ok(warnings.some((w) => w.includes('insufficient access')));
+        assert.ok(warnings.some((w) => w.includes('wait ~10 minutes')));
     });
 
     it('accepts a cached token with array scope without refreshing it', async () => {
