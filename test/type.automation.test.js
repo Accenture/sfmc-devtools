@@ -6,6 +6,7 @@ import chaiFiles from 'chai-files';
 import cache from '../lib/util/cache.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
+import Automation from '../lib/metadataTypes/Automation.js';
 chai.use(chaiFiles);
 
 describe('type: automation', function () {
@@ -65,6 +66,130 @@ describe('type: automation', function () {
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
+        });
+
+        it('Should retrieve an automation started by a trigger and document it', async () => {
+            // WHEN
+            await handler.retrieve(
+                'testInstance/testBU',
+                ['automation'],
+                ['testExisting_automation_trigger']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.deepEqual(
+                await testUtils.getActualJson('testExisting_automation_trigger', 'automation'),
+                await testUtils.getExpectedJson('9999999', 'automation', 'retrieve-trigger'),
+                'returned metadata was not equal expected'
+            );
+            expect(
+                await testUtils.getActualDoc('testExisting_automation_trigger', 'automation')
+            ).to.equal(
+                await testUtils.getExpectedFile('9999999', 'automation', 'retrieve-trigger', 'md')
+            );
+            return;
+        });
+    });
+
+    describe('Document ================', () => {
+        /** @type {function(object, object[][]): string} */
+        const generateDocMd = Automation['_generateDocMd'].bind(Automation);
+        const automation = {
+            key: 'testExisting_automation_trigger',
+            name: 'testExisting_automation_trigger',
+            r__folder_Path: 'my automations',
+            status: 'AwaitingTrigger',
+        };
+
+        it('Should show the operator name if the stored file still has its number', () => {
+            const json = {
+                ...automation,
+                type: 'automationtriggered',
+                automationTrigger: {
+                    fileNamePattern: 'Individual',
+                    fileNamePatternType: 2,
+                    folderLocation: '',
+                    sampleFileName: 'Individual2024092401.csv',
+                    queueFiles: true,
+                    status: 0,
+                    r__fileLocation_name: 'testExisting_fileLocation_gcp_name',
+                },
+            };
+            const original = structuredClone(json);
+            const output = generateDocMd(json, []);
+
+            expect(output).to.contain('**Started by:** Trigger\n');
+            expect(output).to.contain(
+                '**Trigger:**\n\n' +
+                    '* Queue Files: true\n' +
+                    '* Operator: Begins with\n' +
+                    '* Pattern: Individual\n' +
+                    '* Sample File Name: Individual2024092401.csv\n' +
+                    '* File Location: testExisting_fileLocation_gcp_name\n' +
+                    '* Folder: n/a\n\n'
+            );
+            assert.deepEqual(json, original, 'metadata should not have been changed');
+        });
+
+        it('Should show trigger values that could not be resolved or are missing', () => {
+            const unresolved = generateDocMd(
+                {
+                    ...automation,
+                    type: 'automationtriggered',
+                    automationTrigger: {
+                        fileNamePatternType: 99,
+                        fileTransferLocationId: 'unknown-id',
+                        folderLocation: 'my/folder',
+                        queueFiles: false,
+                    },
+                },
+                []
+            );
+            expect(unresolved).to.contain(
+                '**Trigger:**\n\n' +
+                    '* Queue Files: false\n' +
+                    '* Operator: 99\n' +
+                    '* Pattern: n/a\n' +
+                    '* Sample File Name: n/a\n' +
+                    '* File Location: _Could not find file location with ID unknown-id_\n' +
+                    '* Folder: my/folder\n\n'
+            );
+
+            const missing = generateDocMd(
+                {
+                    ...automation,
+                    type: 'automationtriggered',
+                    automationTrigger: { fileNamePattern: 'Individual', queueFiles: true },
+                },
+                []
+            );
+            expect(missing).to.contain('* Operator: n/a\n');
+            expect(missing).to.contain('* File Location: n/a\n');
+        });
+
+        it('Should keep the documentation of file drop automations', () => {
+            const output = generateDocMd(
+                {
+                    ...automation,
+                    type: 'triggered',
+                    fileTrigger: {
+                        fileNamingPattern: 'Individual',
+                        folderLocationText: 'import',
+                        isPublished: false,
+                        queueFiles: true,
+                    },
+                },
+                []
+            );
+
+            expect(output).to.contain('**Started by:** File Drop\n');
+            expect(output).to.contain(
+                '**File Trigger:**\n\n' +
+                    '* Queue Files: true\n' +
+                    '* Published: false\n' +
+                    '* Pattern: Individual\n' +
+                    '* Folder:  import\n\n'
+            );
         });
     });
 
