@@ -7,6 +7,7 @@ export type MetadataTypeItemDiff = import("../../types/mcdev.d.js").MetadataType
 export type MetadataTypeItemObj = import("../../types/mcdev.d.js").MetadataTypeItemObj;
 export type MetadataTypeMap = import("../../types/mcdev.d.js").MetadataTypeMap;
 export type MetadataTypeMapObj = import("../../types/mcdev.d.js").MetadataTypeMapObj;
+export type RestError = import("../../types/mcdev.d.js").RestError;
 export type SoapRequestParams = import("../../types/mcdev.d.js").SoapRequestParams;
 export type TemplateMap = import("../../types/mcdev.d.js").TemplateMap;
 /**
@@ -18,6 +19,7 @@ export type TemplateMap = import("../../types/mcdev.d.js").TemplateMap;
  * @typedef {import('../../types/mcdev.d.js').MetadataTypeItemObj} MetadataTypeItemObj
  * @typedef {import('../../types/mcdev.d.js').MetadataTypeMap} MetadataTypeMap
  * @typedef {import('../../types/mcdev.d.js').MetadataTypeMapObj} MetadataTypeMapObj
+ * @typedef {import('../../types/mcdev.d.js').RestError} RestError
  * @typedef {import('../../types/mcdev.d.js').SoapRequestParams} SoapRequestParams
  * @typedef {import('../../types/mcdev.d.js').TemplateMap} TemplateMap
  */
@@ -38,6 +40,18 @@ declare class TransactionalMessage extends MetadataType {
      * @returns {Promise.<MetadataTypeMapObj>} Promise of metadata
      */
     static retrieve(retrieveDir?: string, _?: void | string[], __?: void | string[], key?: string): Promise<MetadataTypeMapObj>;
+    /**
+     * helper for {@link this.retrieve}: warns about definitions that the list endpoint returns but that cannot be read by key
+     *
+     * @param {{key: string, ex: RestError}[]} failedReads keys whose read by key failed, with the error
+     * @param {string} baseUri definitions endpoint
+     * @param {MetadataTypeMap} [listMap] result of the list endpoint; loaded here if not given
+     * @returns {Promise.<void>} -
+     */
+    static _warnUnreadable(failedReads: {
+        key: string;
+        ex: RestError;
+    }[], baseUri: string, listMap?: MetadataTypeMap): Promise<void>;
     /**
      * Retrieves event definition metadata for caching
      *
