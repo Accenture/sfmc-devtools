@@ -3,6 +3,7 @@ import * as testUtils from './utils.js';
 import Asset from '../lib/metadataTypes/Asset.js';
 import File from '../lib/util/file.js';
 import cache from '../lib/util/cache.js';
+import handler from '../lib/index.js';
 
 const root = 'retrieve/testInstance/testBU';
 const sentinel = `${root}/sentinel.txt`;
@@ -180,5 +181,133 @@ describe('type: asset cleanup of local files', () => {
 
         assert.isTrue(await File.pathExists(`${root}/asset/block/blk.asset-block-meta.json`));
         assert.isTrue(await File.pathExists(`${root}/asset/block/blk.asset-block-meta.html`));
+    });
+    describe('key change', () => {
+        const imageDir = `${root}/asset/image`;
+        let originalClient;
+        /** @type {string[]} */
+        let patched;
+
+        beforeEach(() => {
+            originalClient = Asset.client;
+            patched = [];
+        });
+        afterEach(() => {
+            Asset.client = originalClient;
+        });
+
+        /**
+         * updates the cached image with key img to the key imgNew via --changeKeyValue,
+         * the way deploy does it after preDeployTasks, and saves the result
+         *
+         * @param {object} [options] -
+         * @param {string} [options.file] base64 content of the binary file in the deploy package
+         * @param {boolean} [options.fail] whether the update fails
+         * @param {string} [options.newKey] key after the update; if equal to img, the key is not changed
+         * @returns {Promise.<object>} response of update, null if it failed
+         */
+        async function updateImage({ file, fail, newKey = 'imgNew' } = {}) {
+            cache.setMetadata('asset', { img: { ...image('img'), id: 1 } });
+            Asset.client = /** @type {typeof Asset.client} */ (
+                /** @type {unknown} */ ({
+                    rest: {
+                        patch: async (uri) => {
+                            patched.push(uri);
+                            if (fail) {
+                                throw Object.assign(new Error('key already exists'), {
+                                    response: {
+                                        status: 400,
+                                        data: { message: 'key already exists' },
+                                    },
+                                });
+                            }
+                            return {};
+                        },
+                    },
+                })
+            );
+            if (newKey !== 'img') {
+                handler.setOptions({ changeKeyValue: newKey });
+            }
+            // what preDeployTasks hands to createOrUpdate; a description makes it differ from the cache
+            const item = { ...image('img'), description: 'changed' };
+            if (file) {
+                item.file = file;
+            }
+            const toUpdate = [];
+            const action = await Asset.createOrUpdate({ img: item }, 'img', false, toUpdate, []);
+            assert.equal(action, 'update');
+            const response = await Asset.update(toUpdate[0].after);
+            if (response) {
+                await Asset.saveResults({ [newKey]: { ...image(newKey), id: 1 } }, root);
+            }
+            return response;
+        }
+
+        it('keeps the binary file under the new key if the deploy package has only the json', async () => {
+            await save(image('img'), 'image');
+            await File.writeToFile(imageDir, 'img', 'png', 'old binary');
+
+            assert.exists(await updateImage());
+
+            assert.equal(await File.readFile(`${imageDir}/imgNew.png`, 'utf8'), 'old binary');
+            assert.isTrue(await File.pathExists(`${imageDir}/imgNew.asset-image-meta.json`));
+            assert.isFalse(await File.pathExists(`${imageDir}/img.png`));
+            assert.isFalse(await File.pathExists(`${imageDir}/img.asset-image-meta.json`));
+            assert.isTrue(await File.pathExists(sentinel));
+        });
+
+        it('saves the deployed binary file under the new key if the deploy package has it', async () => {
+            await save(image('img'), 'image');
+            await File.writeToFile(imageDir, 'img', 'png', 'old binary');
+
+            assert.exists(
+                await updateImage({ file: Buffer.from('new binary').toString('base64') })
+            );
+
+            assert.equal(await File.readFile(`${imageDir}/imgNew.png`, 'utf8'), 'new binary');
+            assert.isTrue(await File.pathExists(`${imageDir}/imgNew.asset-image-meta.json`));
+            assert.isFalse(await File.pathExists(`${imageDir}/img.png`));
+            assert.isFalse(await File.pathExists(`${imageDir}/img.asset-image-meta.json`));
+        });
+
+        it('keeps the binary file under the new key if the old json was in its own folder', async () => {
+            await File.writeJSONToFile(`${imageDir}/img`, 'img.asset-image-meta', image('img'));
+            await File.writeToFile(imageDir, 'img', 'png', 'old binary');
+            await File.writeToFile(imageDir, 'other', 'txt', 'keep me');
+
+            assert.exists(await updateImage());
+
+            assert.equal(await File.readFile(`${imageDir}/imgNew.png`, 'utf8'), 'old binary');
+            assert.isTrue(await File.pathExists(`${imageDir}/imgNew.asset-image-meta.json`));
+            assert.isFalse(await File.pathExists(`${imageDir}/img`), 'old own folder');
+            assert.isFalse(await File.pathExists(`${imageDir}/img.png`));
+            assert.isTrue(await File.pathExists(`${imageDir}/other.txt`));
+            assert.isTrue(await File.pathExists(sentinel));
+        });
+
+        it('removes nothing if the update with a new key failed', async () => {
+            await save(image('img'), 'image');
+            await File.writeToFile(imageDir, 'img', 'png', 'old binary');
+
+            assert.isNull(await updateImage({ fail: true }));
+
+            assert.lengthOf(patched, 1, 'update was sent');
+            assert.equal(await File.readFile(`${imageDir}/img.png`, 'utf8'), 'old binary');
+            assert.isTrue(await File.pathExists(`${imageDir}/img.asset-image-meta.json`));
+            assert.isFalse(await File.pathExists(`${imageDir}/imgNew.png`));
+            assert.isFalse(await File.pathExists(`${imageDir}/imgNew.asset-image-meta.json`));
+        });
+
+        it('keeps the binary file after an update without key change', async () => {
+            await save(image('img'), 'image');
+            await File.writeToFile(imageDir, 'img', 'png', 'old binary');
+
+            assert.exists(await updateImage({ newKey: 'img' }));
+
+            assert.equal(await File.readFile(`${imageDir}/img.png`, 'utf8'), 'old binary');
+            assert.isTrue(await File.pathExists(`${imageDir}/img.asset-image-meta.json`));
+            assert.isFalse(await File.pathExists(`${imageDir}/imgNew.png`));
+        });
     });
 });

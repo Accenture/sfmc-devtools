@@ -393,7 +393,7 @@ declare class Asset extends MetadataType {
      * @private
      * @param {string} key customerkey of the asset
      * @param {string} basePath retrieve path of the current BU
-     * @returns {Promise.<{files: string[], codeFiles: string[], ownFolder?: string}>} all files of the asset (json, extracted code and binary), only the extracted code files (incl. other extensions of the same name) and the asset's own folder if it has one
+     * @returns {Promise.<{files: string[], codeFiles: string[], ownFolder?: string, binaryFile?: string}>} all files of the asset (json, extracted code and binary), only the extracted code files (incl. other extensions of the same name), the asset's own folder if it has one and the binary file if it has one
      */
     private static _getFilesOfKey;
     /**
