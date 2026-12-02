@@ -27,6 +27,10 @@ export type TemplateMap = import("../../types/mcdev.d.js").TemplateMap;
  * @augments MetadataType
  */
 declare class MobileMessage extends MetadataType {
+    /** @type {Map.<string, string> | null} definitionId (lower case) => key of the transactionalSMS definitions that are not deleted; set by preDeleteTasks */
+    static _transactionalSmsKeyById: Map<string, string> | null;
+    /** @type {string | null} why the transactionalSMS definitions could not be loaded by preDeleteTasks */
+    static _transactionalSmsError: string | null;
     /**
      * Retrieves Metadata of Mobile Keywords
      *
@@ -138,6 +142,13 @@ declare class MobileMessage extends MetadataType {
      * @returns {Promise.<string[][]>} list of extracted files with path-parts provided as an array
      */
     static _buildForNested(templateDir: string, targetDir: string | string[], metadata: MetadataTypeItem, templateVariables: TemplateMap, templateName: string, mode: "definition" | "template"): Promise<string[][]>;
+    /**
+     * loads the transactionalSMS definitions once before deleting, so that deleteByKey can refuse
+     * to delete the mobileMessage behind one of them (deleting it would orphan the definition)
+     *
+     * @returns {Promise.<void>} -
+     */
+    static preDeleteTasks(): Promise<void>;
 }
 declare namespace MobileMessage {
     let definition: {
