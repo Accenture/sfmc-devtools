@@ -68,6 +68,35 @@ describe('type: automation', function () {
             return;
         });
 
+        it('Should warn when the notifications of an automation cannot be retrieved', async () => {
+            // GIVEN the notification API fails for testExisting_automation
+            testUtils.mockRESTError(
+                '/legacy/v1/beta/automations/notifications/RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow',
+                400,
+                undefined,
+                'get'
+            );
+            // WHEN
+            const { messages } = await testUtils.runCapturing('warn', () =>
+                handler.retrieve('testInstance/testBU', ['automation'], ['testExisting_automation'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.equal(
+                messages.some((message) =>
+                    message.includes(
+                        '☇ issue retrieving Notifications for automation testExisting_automation'
+                    )
+                ),
+                true,
+                'expected a warning about the failed notification retrieve. Got: ' +
+                    JSON.stringify(messages)
+            );
+            const json = await testUtils.getActualJson('testExisting_automation', 'automation');
+            assert.equal(json.notifications, undefined, 'no notifications could be retrieved');
+            return;
+        });
+
         it('Should retrieve an automation started by a trigger and document it', async () => {
             // WHEN
             await handler.retrieve(
@@ -274,6 +303,112 @@ describe('type: automation', function () {
                 testUtils.getAPIHistoryLength(),
                 52,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should update notifications of an automation when its key is changed via --changeKeyValue', async () => {
+            // GIVEN
+            handler.setOptions({ changeKeyValue: 'testExisting_automation_renamed' });
+            // SFMC answers the update with the new key; the shared fixture still holds the old one
+            const originalUpdate = Automation.update;
+            /**
+             * wraps Automation.update for this test
+             *
+             * @param {object} metadata single metadata entry
+             * @param {object} metadataBefore cached version of the entry
+             * @returns {Promise.<object>} update response
+             */
+            Automation.update = async function (metadata, metadataBefore) {
+                const response = await originalUpdate.call(this, metadata, metadataBefore);
+                return response ? { ...response, key: metadata.key } : response;
+            };
+            // WHEN
+            try {
+                await handler.deploy(
+                    'testInstance/testBU',
+                    ['automation'],
+                    ['testExisting_automation']
+                );
+            } finally {
+                Automation.update = originalUpdate;
+            }
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            const updateCallout = testUtils.getRestCallout('patch', '/automation/v1/automations/%');
+            assert.equal(
+                updateCallout?.key,
+                'testExisting_automation_renamed',
+                'key should have been changed'
+            );
+            const notificationCallout = testUtils.getRestCallout(
+                'post',
+                '/legacy/v1/beta/automations/notifications/RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow'
+            );
+            assert.deepEqual(
+                notificationCallout?.workers?.map((worker) => ({
+                    definition: worker.definition,
+                    notificationType: worker.notificationType,
+                    body: worker.body,
+                })),
+                [
+                    {
+                        definition: 'error-updated@test.accenture.com',
+                        notificationType: 'Error',
+                        body: 'test updated',
+                    },
+                ],
+                'notifications of the deployment package should have been sent'
+            );
+            return;
+        });
+
+        it('Should warn when notifications cannot be updated because the legacyId is missing', async () => {
+            // GIVEN an update response without legacyId
+            const originalUpdate = Automation.update;
+            /**
+             * wraps Automation.update for this test
+             *
+             * @param {object} metadata single metadata entry
+             * @param {object} metadataBefore cached version of the entry
+             * @returns {Promise.<object>} update response
+             */
+            Automation.update = async function (metadata, metadataBefore) {
+                const response = await originalUpdate.call(this, metadata, metadataBefore);
+                if (response) {
+                    delete response.legacyId;
+                }
+                return response;
+            };
+            // WHEN
+            let messages;
+            try {
+                ({ messages } = await testUtils.deployCapturing('warn', 'automation', [
+                    'testExisting_automation',
+                ]));
+            } finally {
+                Automation.update = originalUpdate;
+            }
+            // THEN
+            assert.equal(
+                messages.some((message) =>
+                    message.includes(
+                        "☇ skipping notification update for automation 'testExisting_automation': legacyId not found"
+                    )
+                ),
+                true,
+                'expected a warning about the skipped notification update. Got: ' +
+                    JSON.stringify(messages)
+            );
+            assert.equal(
+                testUtils.getRestCallout(
+                    'post',
+                    '/legacy/v1/beta/automations/notifications/%',
+                    false,
+                    true
+                ),
+                null,
+                'notifications should not have been sent'
             );
             return;
         });
