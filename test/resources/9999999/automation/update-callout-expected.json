@@ -49,7 +49,7 @@
     ],
     "notifications": [
         {
-            "email": ["error-updated@test.accenture.com"],
+            "email": ["error-updated@test.accenture.com", "error2-updated@test.accenture.com"],
             "message": "test updated",
             "type": "Error"
         }

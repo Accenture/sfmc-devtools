@@ -367,9 +367,9 @@ export namespace Util {
      *       // 3
      *   </script>
      * @param {string} code code block to check
-     * @returns {string} the SSJS code if code block is a valid SSJS block, otherwise null
+     * @returns {string|null} the SSJS code without leading empty lines if code block is a valid SSJS block (empty string for an empty block), otherwise null
      */
-    export function getSsjs(code: string): string;
+    export function getSsjs(code: string): string | null;
     /**
      * allows us to filter just like with SQL's LIKE operator
      *

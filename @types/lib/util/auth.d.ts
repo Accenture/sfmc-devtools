@@ -26,6 +26,18 @@ export function createAuth({ sessionStore, SDKConstructor }?: {
     sessionStore?: typeof defaultSessionStore;
     SDKConstructor?: typeof SDK;
 }): object;
+/**
+ * checks if SFMC refused a request for lack of permissions
+ *
+ * @param {Error & {code?: string|number, response?: {status?: number}}} ex error thrown by sfmc-sdk
+ * @returns {boolean} true for SOAP's "API Permission Failed" and REST's "Insufficient Privileges" (HTTP 403, errorcode 20002)
+ */
+export function isPermissionError(ex: Error & {
+    code?: string | number;
+    response?: {
+        status?: number;
+    };
+}): boolean;
 export default Auth;
 export type AuthObject = import("../../types/mcdev.d.js").AuthObject;
 export type BuObject = import("../../types/mcdev.d.js").BuObject;

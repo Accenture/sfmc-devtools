@@ -73,6 +73,9 @@ declare namespace MobilePushApp {
         keepId: boolean;
         keyIsFixed: boolean;
         keyField: string;
+        skipValidation: {
+            noGuidKeys: boolean;
+        };
         nameField: string;
         createdDateField: string;
         createdNameField: any;

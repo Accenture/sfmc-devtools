@@ -1,0 +1,95 @@
+{
+    "id": "NTUwOjc4OjA",
+    "lastUpdated": "2022-11-07T08:25:00Z",
+    "type": "ExactTarget.Mobile.Sms.Core.Entities.SmsMessageEntity",
+    "name": "testExisting_tsms",
+    "text": "line1 %%[ SET @test='bla bla' ]%% line2 %%= v(@test) =%% still line2",
+    "origin": "Transactional SMS",
+    "code": {
+        "id": "RXBwc0JoNk9jVTY0YWJNWFZDaGxvdzo4MTow",
+        "code": "4912312345678",
+        "codeType": "PRIVATE",
+        "isShortCode": false,
+        "isGsmCharacterSetOnly": false,
+        "isMms": false,
+        "isStackIndependant": false,
+        "dipSwitches": 0,
+        "moEngineVersion": 0,
+        "sendableCountries": [
+            {
+                "countryCode": "HK",
+                "vendor": "CLX",
+                "fromNameSupported": true
+            }
+        ],
+        "supportsConcatenation": true,
+        "isClientOwned": false,
+        "isOwner": false
+    },
+    "campaigns": [],
+    "template": {
+        "id": "Mzo4MDow",
+        "name": "Outbound"
+    },
+    "status": "Active",
+    "invalidMessage": "",
+    "responseMessage": "",
+    "publishedMessage": "Text '<keyword>'  to 4912312345678.",
+    "isTest": false,
+    "currentEditStep": 13,
+    "moTimezone": {
+        "offset": 1,
+        "name": "(GMT+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna *"
+    },
+    "optinType": "NO_OPTIN",
+    "doubleOptinInitialMessage": "",
+    "doubleOptinConfirmMessage": "",
+    "optinMinimumAge": 0,
+    "optinInvalidAgeMessage": "",
+    "numberMessagesPerPeriod": 0,
+    "periodType": "NO_PERIOD",
+    "optinErrorMessage": "",
+    "triggeredSendId": "00000000-0000-0000-0000-000000000000",
+    "isDuplicationAllowed": true,
+    "triggeredSendName": "",
+    "isTimeZoneBased": false,
+    "surveyType": "NO_SURVEY",
+    "surveyCorrectResponseMessage": "",
+    "surveyTooManyEntriesMessage": "",
+    "isExpireSet": false,
+    "expireHours": 0,
+    "surveyIncorrectResponseMessage": "",
+    "statistics": {
+        "outbound": {
+            "sent": 0,
+            "delivered": 0,
+            "undelivered": 0,
+            "unknown": 0
+        }
+    },
+    "statusId": 2,
+    "doubleOptinValidResponses": "y|yes",
+    "messagesPerPeriod": 0,
+    "minutesPerPeriod": 0,
+    "subscriberResponseMessage": "",
+    "isSubscriberResponseToAnySubscriptionForShortCode": false,
+    "sendMethod": "API",
+    "messageObjectId": "MzN3MUV5YVpmRVMtV1R1UXJUR3NzUTo2MjU6MA",
+    "allowSingleOptin": false,
+    "isSentImmediately": true,
+    "nextKeyword": {
+        "id": "cTVJaG5oSDJPVUNHcUh6Z3pQT2tVdzo4Njow",
+        "keyword": "TESTEXISTING_KEYWORD",
+        "restriction": "NONE",
+        "isInherited": false
+    },
+    "isSuppressMt": false,
+    "smsTriggeredSendDefinitionId": "0a650d90-755e-ed11-b852-48df37d1df5b",
+    "fromName": "4912312345678",
+    "concatenateMessage": true,
+    "isFromNameCertificationAccepted": false,
+    "isCertified": false,
+    "outboundSendTypeFlag": "Audience",
+    "programId": "00000000-0000-0000-0000-000000000000",
+    "outboundSendBehaviorFlag": "AutoAddSubscribers"
+}

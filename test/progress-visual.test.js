@@ -18,15 +18,14 @@ const originalTerm = process.env.TERM;
  * @param {object} options stream characteristics
  * @param {boolean} options.isTTY terminal status
  * @param {number} options.columns terminal width
- * @param {boolean} [options.hasColors] color support
  * @returns {{stream: object, output: () => string}} fake stream and captured output
  */
-function createStream({ isTTY, columns, hasColors = true }) {
+function createStream({ isTTY, columns }) {
     const chunks = [];
     const stream = {
         isTTY,
         columns,
-        hasColors: () => hasColors,
+        hasColors: () => true,
         write: (chunk, encoding, callback) => {
             chunks.push(Buffer.from(String(chunk)));
             if (typeof encoding === 'function') {
@@ -151,7 +150,6 @@ function captureSpinner(options = {}) {
     const capture = createStream({
         isTTY: options.tty ?? true,
         columns: options.columns ?? 16,
-        hasColors: true,
     });
     const originalWrite = capture.stream.write;
     try {

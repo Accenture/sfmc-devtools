@@ -16,6 +16,14 @@
             "definition": "error@test.accenture.com",
             "body": "test",
             "channelType": "Account"
+        },
+        {
+            "programId": "ZGQ4N2M2ZjEtYjJlZi00MDljLTg3MDctYzYwNWQ0MzdiYWI4OjI1OjA",
+            "id": "OWQ0ZjYxMmMtNmE1Ny00ZDY4LWI1YTMtMmE3ZDQ0NjE4YmUzOjEyOjA",
+            "notificationType": "Error",
+            "definition": "error2@test.accenture.com",
+            "body": "test",
+            "channelType": "Account"
         }
     ]
 }

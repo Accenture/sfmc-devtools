@@ -10,7 +10,7 @@ const moduleUrl = pathToFileURL(path.resolve('lib/util/sessionStore.js')).href;
 /**
  * Import a fresh lazy store instance.
  *
- * @returns {Promise.<{get: (key: string) => unknown, set: (key: string, value: unknown) => void, clear: () => void}>} session store
+ * @returns {Promise.<{get: (key: string) => unknown, set: (key: string, value: unknown) => void, remove: (predicate: (key: string) => boolean) => void, clear: () => void}>} session store
  */
 async function freshStore() {
     return (await import(`${moduleUrl}?test=${crypto.randomUUID()}`)).default;
@@ -83,13 +83,13 @@ describe('sessionStore', function () {
         }
     });
 
-    it('is genuinely lazy and exports exactly get, set, and clear', async () => {
+    it('is genuinely lazy and exports exactly get, set, remove, and clear', async () => {
         const configRoot = register(path.join(runRoot, 'lazy-config'));
         process.env.XDG_CONFIG_HOME = configRoot;
         process.env.APPDATA = configRoot;
         const store = await freshStore();
 
-        assert.deepEqual(Object.keys(store).toSorted(), ['clear', 'get', 'set']);
+        assert.deepEqual(Object.keys(store).toSorted(), ['clear', 'get', 'remove', 'set']);
         assert.equal(fs.existsSync(configRoot), false);
     });
 
@@ -121,6 +121,11 @@ describe('sessionStore', function () {
         assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')), {
             unknown: { keep: true },
             'client|mid': { token: 'value' },
+        });
+        store.set('client|other', { token: 'other' });
+        store.remove((key) => key.startsWith('client|'));
+        assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')), {
+            unknown: { keep: true },
         });
         store.clear();
         assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')), {});

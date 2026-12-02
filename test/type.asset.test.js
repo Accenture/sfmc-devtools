@@ -14,19 +14,17 @@ chai.use(chaiFiles);
  * gets file from Retrieve folder
  *
  * @param {string} customerKey of metadata
- * @param {string} type of metadata
  * @param {string} subtype of metadata
- * @param {string} [buName] used when we need to test on ParentBU
  * @returns {Promise.<ReturnType<JSON['parse']>>} file in string form
  */
-async function getActualJson(customerKey, type, subtype, buName = 'testBU') {
+async function getActualJson(customerKey, subtype) {
     try {
         return await File.readJSON(
-            `./retrieve/testInstance/${buName}/${type}/${subtype}/${customerKey}.${type}-${subtype}-meta.json`
+            `./retrieve/testInstance/testBU/asset/${subtype}/${customerKey}.asset-${subtype}-meta.json`
         );
     } catch {
         return await File.readJSON(
-            `./retrieve/testInstance/${buName}/${type}/${subtype}/${customerKey}/${customerKey}.${type}-${subtype}-meta.json`
+            `./retrieve/testInstance/testBU/asset/${subtype}/${customerKey}/${customerKey}.asset-${subtype}-meta.json`
         );
     }
 }
@@ -35,16 +33,14 @@ async function getActualJson(customerKey, type, subtype, buName = 'testBU') {
  * gets file from Retrieve folder
  *
  * @param {string} customerKey of metadata
- * @param {string} type of metadata
  * @param {string} subtype of metadata
  * @param {string} ext file extension
  * @param {string} [filename] optional fileprefix that differs from customerKey
- * @param {string} [buName] used when we need to test on ParentBU
  * @returns {Promise.<string | null>} file path
  */
-async function getActualFile(customerKey, type, subtype, ext, filename, buName = 'testBU') {
-    const path = `./retrieve/testInstance/${buName}/${type}/${subtype}/${customerKey}.${type}-${subtype}-meta.${ext}`;
-    const pathSub = `./retrieve/testInstance/${buName}/${type}/${subtype}/${customerKey}/${filename}.${type}-${subtype}-meta.${ext}`;
+async function getActualFile(customerKey, subtype, ext, filename) {
+    const path = `./retrieve/testInstance/testBU/asset/${subtype}/${customerKey}.asset-${subtype}-meta.${ext}`;
+    const pathSub = `./retrieve/testInstance/testBU/asset/${subtype}/${customerKey}/${filename}.asset-${subtype}-meta.${ext}`;
 
     try {
         return await File.readFile(filename ? pathSub : path, 'utf8');
@@ -58,18 +54,17 @@ async function getActualFile(customerKey, type, subtype, ext, filename, buName =
  * gets file from Template folder
  *
  * @param {string} customerKey of metadata
- * @param {string} type of metadata
  * @param {string} subtype of metadata
  * @returns {Promise.<object>} parsed template JSON
  */
-async function getActualTemplateJson(customerKey, type, subtype) {
+async function getActualTemplateJson(customerKey, subtype) {
     try {
         return await File.readJSON(
-            `./template/${type}/${subtype}/${customerKey}.${type}-${subtype}-meta.json`
+            `./template/asset/${subtype}/${customerKey}.asset-${subtype}-meta.json`
         );
     } catch {
         return await File.readJSON(
-            `./template/${type}/${subtype}/${customerKey}/${customerKey}.${type}-${subtype}-meta.json`
+            `./template/asset/${subtype}/${customerKey}/${customerKey}.asset-${subtype}-meta.json`
         );
     }
 }
@@ -77,16 +72,13 @@ async function getActualTemplateJson(customerKey, type, subtype) {
 /**
  * gets file from Template folder
  *
- * @param {string} customerKey of metadata
- * @param {string} type of metadata
- * @param {string} subtype of metadata
  * @param {string} ext file extension
- * @param {string} [filename] optional fileprefix that differs from customerKey
+ * @param {string} [filename] optional fileprefix that differs from the key
  * @returns {Promise.<string | undefined>} file
  */
-async function getActualTemplateFile(customerKey, type, subtype, ext, filename) {
-    const path = `./template/${type}/${subtype}/${customerKey}.${type}-${subtype}-meta.${ext}`;
-    const pathSub = `./template/${type}/${subtype}/${customerKey}/${filename}.${type}-${subtype}-meta.${ext}`;
+async function getActualTemplateFile(ext, filename) {
+    const path = `./template/asset/email/testExisting_asset_templatebasedemail.asset-email-meta.${ext}`;
+    const pathSub = `./template/asset/email/testExisting_asset_templatebasedemail/${filename}.asset-email-meta.${ext}`;
 
     try {
         return File.readFile(filename ? pathSub : path, 'utf8');
@@ -100,19 +92,17 @@ async function getActualTemplateFile(customerKey, type, subtype, ext, filename) 
  * gets file from Deploy folder
  *
  * @param {string} customerKey of metadata
- * @param {string} type of metadata
  * @param {string} subtype of metadata
- * @param {string} [buName] used when we need to test on ParentBU
  * @returns {Promise.<string>} file in string form
  */
-async function getActualDeployJson(customerKey, type, subtype, buName = 'testBU') {
+async function getActualDeployJson(customerKey, subtype) {
     try {
         return await File.readJSON(
-            `./deploy/testInstance/${buName}/${type}/${subtype}/${customerKey}.${type}-${subtype}-meta.json`
+            `./deploy/testInstance/testBU/asset/${subtype}/${customerKey}.asset-${subtype}-meta.json`
         );
     } catch {
         return await File.readJSON(
-            `./deploy/testInstance/${buName}/${type}/${subtype}/${customerKey}/${customerKey}.${type}-${subtype}-meta.json`
+            `./deploy/testInstance/testBU/asset/${subtype}/${customerKey}/${customerKey}.asset-${subtype}-meta.json`
         );
     }
 }
@@ -121,16 +111,14 @@ async function getActualDeployJson(customerKey, type, subtype, buName = 'testBU'
  * gets file from Deploy folder
  *
  * @param {string} customerKey of metadata
- * @param {string} type of metadata
  * @param {string} subtype of metadata
  * @param {string} ext file extension
  * @param {string} [filename] optional fileprefix that differs from customerKey
- * @param {string} [buName] used when we need to test on ParentBU
  * @returns {Promise.<string | undefined>} file content
  */
-async function getActualDeployFile(customerKey, type, subtype, ext, filename, buName = 'testBU') {
-    const path = `./deploy/testInstance/${buName}/${type}/${subtype}/${customerKey}.${type}-${subtype}-meta.${ext}`;
-    const pathSub = `./deploy/testInstance/${buName}/${type}/${subtype}/${customerKey}/${filename}.${type}-${subtype}-meta.${ext}`;
+async function getActualDeployFile(customerKey, subtype, ext, filename) {
+    const path = `./deploy/testInstance/testBU/asset/${subtype}/${customerKey}.asset-${subtype}-meta.${ext}`;
+    const pathSub = `./deploy/testInstance/testBU/asset/${subtype}/${customerKey}/${filename}.asset-${subtype}-meta.${ext}`;
 
     try {
         return File.readFile(filename ? pathSub : path, 'utf8');
@@ -171,7 +159,7 @@ describe('type: asset', () => {
             );
 
             assert.deepEqual(
-                await getActualJson('testExisting_asset_htmlblock', 'asset', 'block'),
+                await getActualJson('testExisting_asset_htmlblock', 'block'),
                 await testUtils.getExpectedJson(
                     '9999999',
                     'asset',
@@ -179,9 +167,7 @@ describe('type: asset', () => {
                 ),
                 'returned metadata was not equal expected'
             );
-            expect(
-                await getActualFile('testExisting_asset_htmlblock', 'asset', 'block', 'html')
-            ).to.equal(
+            expect(await getActualFile('testExisting_asset_htmlblock', 'block', 'html')).to.equal(
                 await testUtils.getExpectedFile(
                     '9999999',
                     'asset',
@@ -191,14 +177,13 @@ describe('type: asset', () => {
             );
 
             assert.deepEqual(
-                await getActualJson('testExisting_asset_templatebasedemail', 'asset', 'email'),
+                await getActualJson('testExisting_asset_templatebasedemail', 'email'),
                 await testUtils.getExpectedJson('9999999', 'asset', 'retrieve-templatebasedemail'),
                 'returned metadata was not equal expected'
             );
             expect(
                 await getActualFile(
                     'testExisting_asset_templatebasedemail',
-                    'asset',
                     'email',
                     'html',
                     'views.html.content'
@@ -214,7 +199,6 @@ describe('type: asset', () => {
             expect(
                 await getActualFile(
                     'testExisting_asset_templatebasedemail',
-                    'asset',
                     'email',
                     'amp',
                     'views.preheader.content'
@@ -229,7 +213,7 @@ describe('type: asset', () => {
             );
 
             assert.deepEqual(
-                await getActualJson('test_coderesource_js', 'asset', 'webstudio'),
+                await getActualJson('test_coderesource_js', 'webstudio'),
                 await testUtils.getExpectedJson(
                     '9999999',
                     'asset',
@@ -237,9 +221,7 @@ describe('type: asset', () => {
                 ),
                 'returned metadata was not equal expected'
             );
-            expect(
-                await getActualFile('test_coderesource_js', 'asset', 'webstudio', 'js')
-            ).to.equal(
+            expect(await getActualFile('test_coderesource_js', 'webstudio', 'js')).to.equal(
                 await testUtils.getExpectedFile(
                     '9999999',
                     'asset',
@@ -249,7 +231,7 @@ describe('type: asset', () => {
             );
 
             assert.deepEqual(
-                await getActualJson('test_coderesource_json', 'asset', 'webstudio'),
+                await getActualJson('test_coderesource_json', 'webstudio'),
                 await testUtils.getExpectedJson(
                     '9999999',
                     'asset',
@@ -257,9 +239,7 @@ describe('type: asset', () => {
                 ),
                 'returned metadata was not equal expected'
             );
-            expect(
-                await getActualFile('test_coderesource_json', 'asset', 'webstudio', 'jsonc')
-            ).to.equal(
+            expect(await getActualFile('test_coderesource_json', 'webstudio', 'jsonc')).to.equal(
                 await testUtils.getExpectedFile(
                     '9999999',
                     'asset',
@@ -269,7 +249,7 @@ describe('type: asset', () => {
             );
 
             assert.deepEqual(
-                await getActualJson('test_coderesource_xml', 'asset', 'webstudio'),
+                await getActualJson('test_coderesource_xml', 'webstudio'),
                 await testUtils.getExpectedJson(
                     '9999999',
                     'asset',
@@ -277,9 +257,7 @@ describe('type: asset', () => {
                 ),
                 'returned metadata was not equal expected'
             );
-            expect(
-                await getActualFile('test_coderesource_xml', 'asset', 'webstudio', 'xml')
-            ).to.equal(
+            expect(await getActualFile('test_coderesource_xml', 'webstudio', 'xml')).to.equal(
                 await testUtils.getExpectedFile(
                     '9999999',
                     'asset',
@@ -318,19 +296,19 @@ describe('type: asset', () => {
             );
 
             assert.deepEqual(
-                await getActualJson('test_landingpage', 'asset', 'webstudio'),
+                await getActualJson('test_landingpage', 'webstudio'),
                 await testUtils.getExpectedJson('9999999', 'asset', 'test_landingpage-retrieve'),
                 'returned metadata was not equal expected'
             );
 
             assert.deepEqual(
-                await getActualJson('test_microsite', 'asset', 'webstudio'),
+                await getActualJson('test_microsite', 'webstudio'),
                 await testUtils.getExpectedJson('9999999', 'asset', 'test_microsite-retrieve'),
                 'returned metadata was not equal expected'
             );
 
             assert.deepEqual(
-                await getActualJson('test_interactivecontent', 'asset', 'webstudio'),
+                await getActualJson('test_interactivecontent', 'webstudio'),
                 await testUtils.getExpectedJson(
                     '9999999',
                     'asset',
@@ -381,7 +359,7 @@ describe('type: asset', () => {
             );
 
             assert.deepEqual(
-                await getActualJson('testExisting_asset_htmlblock', 'asset', 'block'),
+                await getActualJson('testExisting_asset_htmlblock', 'block'),
                 await testUtils.getExpectedJson(
                     '9999999',
                     'asset',
@@ -412,7 +390,7 @@ describe('type: asset', () => {
             assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
             assert.equal(await File.pathExists(`${basePath}/${key}.asset-block-meta.ssjs`), false);
             assert.deepEqual(
-                await getActualJson(key, 'asset', 'block'),
+                await getActualJson(key, 'block'),
                 await testUtils.getExpectedJson('9999999', 'asset', `${key}-retrieve`)
             );
         });
@@ -451,7 +429,7 @@ describe('type: asset', () => {
 
             // insert
             assert.deepEqual(
-                await getActualJson('testNew_asset-9999999', 'asset', 'block'),
+                await getActualJson('testNew_asset-9999999', 'block'),
                 await testUtils.getExpectedJson('9999999', 'asset', 'create'),
                 'returned metadata was not equal expected for create'
             );
@@ -891,6 +869,46 @@ describe('type: asset', () => {
             );
             return;
         });
+
+        it('Should create an SSJS code snippet without adding empty lines at the start', async () => {
+            // GIVEN an SSJS file that starts with empty lines and does not end on a line break
+            await File.writeToFile(
+                ['./deploy/testInstance/testBU/asset/other'],
+                'testNew_asset_ssjs.asset-other-meta',
+                'ssjs',
+                '\n\nPlatform.Load("core", "1.1.1");\nWrite("hello");'
+            );
+            // WHEN
+            const deployResult = await handler.deploy(
+                'testInstance/testBU',
+                ['asset'],
+                ['testNew_asset_ssjs']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.equal(
+                deployResult['testInstance/testBU']?.asset
+                    ? Object.keys(deployResult['testInstance/testBU']?.asset).length
+                    : 0,
+                1,
+                'Unexpected number of assets deployed'
+            );
+            const upsertCallout = testUtils.getRestCallout('post', '/asset/v1/content/assets/');
+            assert.equal(
+                upsertCallout?.content,
+                '<script runat="server">\nPlatform.Load("core", "1.1.1");\nWrite("hello");\n</script>',
+                'SSJS must be wrapped without empty lines at the start'
+            );
+            // the retrieved copy of the deployed item must start with the first line of code
+            const retrieved = await getActualFile('testNew_asset_ssjs', 'other', 'ssjs');
+            assert.isString(retrieved, 'retrieved SSJS file not found');
+            assert.match(
+                retrieved,
+                /^Platform\.Load\(/,
+                'retrieved SSJS file must start with the first line of code'
+            );
+            return;
+        });
     });
 
     describe('Templating ================', () => {
@@ -922,23 +940,11 @@ describe('type: asset', () => {
 
             // testExisting_asset_templatebasedemail
             assert.deepEqual(
-                await getActualTemplateJson(
-                    'testExisting_asset_templatebasedemail',
-                    'asset',
-                    'email'
-                ),
+                await getActualTemplateJson('testExisting_asset_templatebasedemail', 'email'),
                 await testUtils.getExpectedJson('9999999', 'asset', 'template-templatebasedemail'),
                 'returned template JSON of buildTemplate was not equal expected'
             );
-            expect(
-                await getActualTemplateFile(
-                    'testExisting_asset_templatebasedemail',
-                    'asset',
-                    'email',
-                    'html',
-                    'views.html.content'
-                )
-            ).to.equal(
+            expect(await getActualTemplateFile('html', 'views.html.content')).to.equal(
                 await testUtils.getExpectedFile(
                     '9999999',
                     'asset',
@@ -946,15 +952,7 @@ describe('type: asset', () => {
                     'html'
                 )
             );
-            expect(
-                await getActualTemplateFile(
-                    'testExisting_asset_templatebasedemail',
-                    'asset',
-                    'email',
-                    'amp',
-                    'views.preheader.content'
-                )
-            ).to.equal(
+            expect(await getActualTemplateFile('amp', 'views.preheader.content')).to.equal(
                 await testUtils.getExpectedFile(
                     '9999999',
                     'asset',
@@ -978,18 +976,13 @@ describe('type: asset', () => {
 
             // testTemplated_asset_templatebasedemail
             assert.deepEqual(
-                await getActualDeployJson(
-                    'testTemplated_asset_templatebasedemail',
-                    'asset',
-                    'email'
-                ),
+                await getActualDeployJson('testTemplated_asset_templatebasedemail', 'email'),
                 await testUtils.getExpectedJson('9999999', 'asset', 'build-templatebasedemail'),
                 'returned deployment JSON was not equal expected'
             );
             expect(
                 await getActualDeployFile(
                     'testTemplated_asset_templatebasedemail',
-                    'asset',
                     'email',
                     'html',
                     'views.html.content'
@@ -1005,7 +998,6 @@ describe('type: asset', () => {
             expect(
                 await getActualDeployFile(
                     'testTemplated_asset_templatebasedemail',
-                    'asset',
                     'email',
                     'amp',
                     'views.preheader.content'
@@ -1021,12 +1013,12 @@ describe('type: asset', () => {
 
             // testTemplated_asset_htmlblock
             assert.deepEqual(
-                await getActualDeployJson('testTemplated_asset_htmlblock', 'asset', 'block'),
+                await getActualDeployJson('testTemplated_asset_htmlblock', 'block'),
                 await testUtils.getExpectedJson('9999999', 'asset', 'build-asset_htmlblock'),
                 'returned deployment JSON was not equal expected'
             );
             expect(
-                await getActualDeployFile('testTemplated_asset_htmlblock', 'asset', 'block', 'html')
+                await getActualDeployFile('testTemplated_asset_htmlblock', 'block', 'html')
             ).to.equal(
                 await testUtils.getExpectedFile('9999999', 'asset', 'build-asset_htmlblock', 'html')
             );
@@ -1080,24 +1072,12 @@ describe('type: asset', () => {
 
             // testExisting_asset_templatebasedemail
             assert.deepEqual(
-                await getActualTemplateJson(
-                    'testExisting_asset_templatebasedemail',
-                    'asset',
-                    'email'
-                ),
+                await getActualTemplateJson('testExisting_asset_templatebasedemail', 'email'),
                 await testUtils.getExpectedJson('9999999', 'asset', 'template-templatebasedemail'),
                 'returned template JSON of buildTemplate was not equal expected'
             );
 
-            expect(
-                await getActualTemplateFile(
-                    'testExisting_asset_templatebasedemail',
-                    'asset',
-                    'email',
-                    'html',
-                    'views.html.content'
-                )
-            ).to.equal(
+            expect(await getActualTemplateFile('html', 'views.html.content')).to.equal(
                 await testUtils.getExpectedFile(
                     '9999999',
                     'asset',
@@ -1105,15 +1085,7 @@ describe('type: asset', () => {
                     'html'
                 )
             );
-            expect(
-                await getActualTemplateFile(
-                    'testExisting_asset_templatebasedemail',
-                    'asset',
-                    'email',
-                    'amp',
-                    'views.preheader.content'
-                )
-            ).to.equal(
+            expect(await getActualTemplateFile('amp', 'views.preheader.content')).to.equal(
                 await testUtils.getExpectedFile(
                     '9999999',
                     'asset',
@@ -1124,14 +1096,14 @@ describe('type: asset', () => {
 
             // testExisting_asset_template
             assert.deepEqual(
-                await getActualTemplateJson('testExisting_asset_template', 'asset', 'template'),
+                await getActualTemplateJson('testExisting_asset_template', 'template'),
                 await testUtils.getExpectedJson('9999999', 'asset', 'template-emailTemplate'),
                 'returned template JSON of buildTemplate was not equal expected'
             );
 
             // testExisting_asset_htmlblock
             assert.deepEqual(
-                await getActualTemplateJson('testExisting_asset_htmlblock', 'asset', 'block'),
+                await getActualTemplateJson('testExisting_asset_htmlblock', 'block'),
                 await testUtils.getExpectedJson(
                     '9999999',
                     'asset',
@@ -1160,7 +1132,7 @@ describe('type: asset', () => {
 
             const sourceKey = 'testExisting_asset_htmlblock';
             const templatingKey = 'testExisting_asset_htmlblock_shareAsset';
-            const source = await getActualJson(sourceKey, 'asset', 'block');
+            const source = await getActualJson(sourceKey, 'block');
             source.customerKey = templatingKey;
             source.name = templatingKey;
             source.fileProperties.fileName = templatingKey;
@@ -1177,7 +1149,7 @@ describe('type: asset', () => {
                 sharedWith: [9999999],
                 sharingType: 'view',
             };
-            const sourceHtml = await getActualFile(sourceKey, 'asset', 'block', 'html');
+            const sourceHtml = await getActualFile(sourceKey, 'block', 'html');
             await File.writeJSONToFile(
                 './retrieve/testInstance/testBU/asset/block',
                 `${templatingKey}.asset-block-meta`,
@@ -1253,8 +1225,58 @@ describe('type: asset', () => {
                 },
             };
             assert.deepEqual(
-                await getActualTemplateJson(templatingKey, 'asset', 'block'),
+                await getActualTemplateJson(templatingKey, 'block'),
                 expectedTemplateJson
+            );
+            return;
+        });
+
+        it('Should build an SSJS code snippet without adding empty lines at the start', async () => {
+            // GIVEN a template of a code snippet block with SSJS
+            await File.writeJSONToFile(
+                ['./template/asset/other'],
+                'testExisting_asset_ssjs.asset-other-meta',
+                {
+                    customerKey: '{{{prefix}}}asset_ssjs',
+                    assetType: { name: 'codesnippetblock', displayName: 'Code Snippet Block' },
+                    fileProperties: { fileName: '{{{prefix}}}asset_ssjs' },
+                    name: '{{{prefix}}}asset_ssjs',
+                    status: { name: 'Draft' },
+                    availableViews: [],
+                    modelVersion: 2,
+                    r__folder_Path: 'Content Builder',
+                }
+            );
+            const code = 'Platform.Load("core", "1.1.1");\nWrite("hello");\n';
+            await File.writeToFile(
+                ['./template/asset/other'],
+                'testExisting_asset_ssjs.asset-other-meta',
+                'ssjs',
+                code
+            );
+            // WHEN
+            const definitions = await handler.buildDefinition(
+                'testInstance/testBU',
+                'asset',
+                ['testExisting_asset_ssjs'],
+                ['testTargetMarket']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'buildDefinition should not have thrown an error');
+            assert.equal(
+                definitions.asset ? Object.keys(definitions.asset).length : 0,
+                1,
+                'unexpected number of assets built'
+            );
+            assert.equal(
+                await getActualDeployFile('testTemplated_asset_ssjs', 'other', 'ssjs'),
+                code,
+                'built SSJS file must start with the first line of code'
+            );
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                0,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
         });
@@ -1402,7 +1424,6 @@ describe('type: asset', () => {
             expect(
                 await getActualFile(
                     'testExisting_asset_message',
-                    'asset',
                     'email',
                     'html',
                     'views.html.content'
@@ -1418,7 +1439,6 @@ describe('type: asset', () => {
             expect(
                 await getActualFile(
                     'testExisting_asset_message',
-                    'asset',
                     'email',
                     'amp',
                     'views.preheader.content'
@@ -1434,7 +1454,6 @@ describe('type: asset', () => {
             expect(
                 await getActualFile(
                     'testExisting_asset_message',
-                    'asset',
                     'email',
                     'amp',
                     'views.text.content'
@@ -1492,7 +1511,6 @@ describe('type: asset', () => {
             expect(
                 await getActualFile(
                     'testExisting_asset_message',
-                    'asset',
                     'email',
                     'html',
                     'views.html.content'
@@ -1508,7 +1526,6 @@ describe('type: asset', () => {
             expect(
                 await getActualFile(
                     'testExisting_asset_message',
-                    'asset',
                     'email',
                     'amp',
                     'views.preheader.content'
@@ -1524,7 +1541,6 @@ describe('type: asset', () => {
             expect(
                 await getActualFile(
                     'testExisting_asset_message',
-                    'asset',
                     'email',
                     'amp',
                     'views.text.content'
@@ -1580,7 +1596,6 @@ describe('type: asset', () => {
             expect(
                 await getActualFile(
                     'testExisting_asset_message',
-                    'asset',
                     'email',
                     'html',
                     'views.html.content'
@@ -1596,7 +1611,6 @@ describe('type: asset', () => {
             expect(
                 await getActualFile(
                     'testExisting_asset_message',
-                    'asset',
                     'email',
                     'amp',
                     'views.preheader.content'
@@ -1612,7 +1626,6 @@ describe('type: asset', () => {
             expect(
                 await getActualFile(
                     'testExisting_asset_message',
-                    'asset',
                     'email',
                     'amp',
                     'views.text.content'

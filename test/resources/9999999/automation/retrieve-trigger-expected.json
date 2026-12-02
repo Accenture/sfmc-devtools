@@ -1,0 +1,19 @@
+{
+    "name": "testExisting_automation_trigger",
+    "description": "",
+    "key": "testExisting_automation_trigger",
+    "type": "automationtriggered",
+    "status": "AwaitingTrigger",
+    "schedule": {},
+    "automationTrigger": {
+        "fileNamePattern": "Individual",
+        "fileNamePatternType": "Begins with",
+        "folderLocation": "",
+        "sampleFileName": "Individual2024092401.csv",
+        "queueFiles": true,
+        "status": 0,
+        "r__fileLocation_name": "testExisting_fileLocation_gcp_name"
+    },
+    "steps": [],
+    "r__folder_Path": "my automations"
+}

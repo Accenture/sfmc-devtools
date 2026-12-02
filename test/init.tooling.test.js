@@ -37,11 +37,11 @@ const defaultSpec = (name) =>
     Util.packageJsonMcdev.dependencies?.[name] ||
     Util.packageJsonMcdev.devDependencies?.[name] ||
     'latest';
-const installCommand = (names = manifest) => [
+const installCommand = () => [
     'npm',
     'install',
     '--save-dev',
-    ...names.map((name) => `${name}@${defaultSpec(name)}`),
+    ...manifest.map((name) => `${name}@${defaultSpec(name)}`),
 ];
 const unicornCases = [
     ...['', '^', '~'].flatMap((prefix) => [

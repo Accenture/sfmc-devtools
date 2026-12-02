@@ -432,9 +432,8 @@ export function getSoapCallouts(requestAction, objectType, expectNone = false) {
         .filter((item) =>
             !objectType || item.data.includes('<ObjectType')
                 ? item.data.split('<ObjectType>', 2)[1].split('</ObjectType>', 1)[0] === objectType
-                : item.data.includes('<Objects xsi:type="')
-                  ? item.data.split('<Objects xsi:type="', 2)[1].split('">', 1)[0] === objectType
-                  : false
+                : Boolean(item.data.includes('<Objects xsi:type="')) &&
+                  item.data.split('<Objects xsi:type="', 2)[1].split('">', 1)[0] === objectType
         )
         .map((item) => item.data);
     if (!myCallout) {
@@ -513,7 +512,7 @@ export async function deleteCapturing(level, type, key) {
  * @param {function(): Promise.<object|boolean>} run handler command
  * @returns {Promise.<{result: object|boolean, messages: string[]}>} command result and captured messages
  */
-async function runCapturing(level, run) {
+export async function runCapturing(level, run) {
     const messages = [];
     const originalStartLogger = Util.startLogger;
     const capture = () => {

@@ -24,14 +24,14 @@ const loadingFile = 'loading server file:///';
  *
  * @param {string} mcdevAction SOAP action
  * @param {string} type metadata Type
- * @param {string} mid of Business Unit
+ * @param {number} mid of Business Unit
  * @param {object|string} filter likely for customer key
  * @param {boolean} [QueryAllAccounts] get data from other BUs or not
  * @returns {Promise.<string>} relevant metadata stringified
  */
 async function loadSOAPRecords(mcdevAction, type, mid, filter, QueryAllAccounts) {
     type = type[0].toLowerCase() + type.slice(1);
-    const testPath = path.join('test', 'resources', mid.toString(), type, mcdevAction);
+    const testPath = path.join('test', 'resources', String(mid), type, mcdevAction);
     const filterPath = getFilterPath(filter, QueryAllAccounts);
     if (await fs.pathExists(testPath + filterPath + '-response.xml')) {
         if (process.env.MCDEV_FULL_TEST_SUITE !== '1') {
@@ -423,10 +423,7 @@ async function handleAssetReadEngine(config, urlObj) {
             }
             // match by the body's OWN assetType.id; M3 fallback: match by the id-key
             const ownTypeId = body.assetType?.id;
-            const matches =
-                ownTypeId == null
-                    ? requested.includes(Number(key))
-                    : requested.includes(Number(ownTypeId));
+            const matches = requested.includes(Number(ownTypeId ?? key));
             if (matches) {
                 items.push(projectAssetQueryItem(body, entry.queryOverrides));
             }

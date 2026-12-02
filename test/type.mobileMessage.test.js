@@ -12,6 +12,27 @@ import { Util } from '../lib/util/util.js';
 import * as testUtils from './utils.js';
 chai.use(chaiFiles);
 
+/**
+ * urls of all DELETE requests
+ *
+ * @returns {string[]} urls
+ */
+function deleteCalls() {
+    return (testUtils.getAPIHistory().delete || []).map((item) => item.url);
+}
+
+/**
+ * urls of all GET requests that start with the given url
+ *
+ * @param {string} url start of the url
+ * @returns {string[]} urls
+ */
+function getCalls(url) {
+    return (testUtils.getAPIHistory().get || [])
+        .map((item) => item.url)
+        .filter((itemUrl) => itemUrl.startsWith(url));
+}
+
 describe('type: mobileMessage', () => {
     beforeEach(() => {
         testUtils.mockSetup();
@@ -713,6 +734,147 @@ describe('type: mobileMessage', () => {
             assert.equal(process.exitCode, 0, 'delete should not have thrown an error');
 
             assert.equal(isDeleted, true, 'should have deleted the item');
+            // its smsTriggeredSendDefinitionId is set but matches no transactionalSMS
+            assert.deepEqual(
+                deleteCalls(),
+                ['/legacy/v1/beta/mobile/message/NTIzOjc4OjA'],
+                'the message should have been deleted'
+            );
+            return;
+        });
+
+        it('Should refuse to delete the mobileMessage of a transactionalSMS', async () => {
+            // WHEN
+            const { result, messages } = await testUtils.deleteCapturing('error', 'mobileMessage', [
+                'NTUwOjc4OjA',
+            ]);
+            // THEN
+            assert.equal(result, false, 'delete should have been refused');
+            assert.deepEqual(deleteCalls(), [], 'no DELETE request should have been sent');
+            assert.equal(messages.length, 1, 'expected one error');
+            assert.include(messages[0], "belongs to transactionalSMS 'testExisting_tsms'");
+            assert.include(
+                messages[0],
+                'mcdev delete testInstance/testBU -m "transactionalSMS:testExisting_tsms"'
+            );
+            return;
+        });
+
+        it('Should delete a mobileMessage that was never API-triggered', async () => {
+            // WHEN
+            const { result, messages } = await testUtils.deleteCapturing('error', 'mobileMessage', [
+                'NTUxOjc4OjA',
+            ]);
+            // THEN
+            assert.equal(result, true, 'should have deleted the item');
+            assert.deepEqual(messages, [], 'no error expected');
+            assert.deepEqual(deleteCalls(), ['/legacy/v1/beta/mobile/message/NTUxOjc4OjA']);
+            return;
+        });
+
+        it('Should load the transactionalSMS definitions only once when deleting several mobileMessages', async () => {
+            // WHEN
+            const { result, messages } = await testUtils.deleteCapturing('error', 'mobileMessage', [
+                'NTIzOjc4OjA',
+                'NTUwOjc4OjA',
+                'NTUxOjc4OjA',
+            ]);
+            // THEN
+            assert.equal(result, false, 'one of the deletes should have been refused');
+            assert.equal(messages.length, 1, 'expected one error');
+            assert.include(messages[0], "'NTUwOjc4OjA' refused: it belongs to transactionalSMS");
+            assert.sameMembers(deleteCalls(), [
+                '/legacy/v1/beta/mobile/message/NTIzOjc4OjA',
+                '/legacy/v1/beta/mobile/message/NTUxOjc4OjA',
+            ]);
+            assert.deepEqual(
+                getCalls('/messaging/v1/sms/definitions/'),
+                [
+                    '/messaging/v1/sms/definitions/?$pageSize=100&$page=1',
+                    '/messaging/v1/sms/definitions/testExisting_tsms',
+                ],
+                'list and detail of the transactionalSMS definitions should have been read once'
+            );
+            return;
+        });
+
+        it('Should not delete a mobileMessage that cannot be read', async () => {
+            // GIVEN
+            testUtils.mockRESTError(
+                '/legacy/v1/beta/mobile/message/NTIzOjc4OjA',
+                500,
+                undefined,
+                'get'
+            );
+            // WHEN
+            const { result, messages } = await testUtils.deleteCapturing('error', 'mobileMessage', [
+                'NTIzOjc4OjA',
+            ]);
+            // THEN
+            assert.equal(result, false, 'delete should have failed');
+            assert.deepEqual(deleteCalls(), [], 'no DELETE request should have been sent');
+            assert.equal(messages.length, 1, 'expected one error');
+            assert.include(messages[0], 'could not read it to check for a transactionalSMS');
+            return;
+        });
+
+        it('Should not treat a 403 on the mobileMessage read as not found', async () => {
+            // GIVEN
+            testUtils.mockRESTError(
+                '/legacy/v1/beta/mobile/message/NTIzOjc4OjA',
+                403,
+                undefined,
+                'get'
+            );
+            // WHEN
+            const { result, messages } = await testUtils.deleteCapturing('error', 'mobileMessage', [
+                'NTIzOjc4OjA',
+            ]);
+            // THEN
+            assert.equal(result, false, 'delete should have failed');
+            assert.deepEqual(deleteCalls(), [], 'no DELETE request should have been sent');
+            assert.equal(messages.length, 1, 'expected one error');
+            assert.include(messages[0], 'could not read it to check for a transactionalSMS');
+            assert.notInclude(messages[0], 'not found');
+            return;
+        });
+
+        it('Should skip deleting a mobileMessage that does not exist', async () => {
+            // GIVEN the API answers 400 for unknown ids
+            testUtils.mockRESTError(
+                '/legacy/v1/beta/mobile/message/doesNotExist',
+                400,
+                undefined,
+                'get'
+            );
+            // WHEN
+            const { result, messages } = await testUtils.deleteCapturing('error', 'mobileMessage', [
+                'doesNotExist',
+            ]);
+            // THEN
+            assert.equal(result, false, 'nothing should have been deleted');
+            assert.deepEqual(deleteCalls(), [], 'no DELETE request should have been sent');
+            assert.equal(messages.length, 1, 'expected one error');
+            assert.include(messages[0], 'not found on server');
+            return;
+        });
+
+        it('Should only delete mobileMessages that were never API-triggered if the transactionalSMS definitions cannot be loaded', async () => {
+            // GIVEN
+            testUtils.mockRESTError('/messaging/v1/sms/definitions', 500, undefined, 'get');
+            // WHEN
+            const { result, messages } = await testUtils.deleteCapturing('error', 'mobileMessage', [
+                'NTIzOjc4OjA',
+                'NTUxOjc4OjA',
+            ]);
+            // THEN
+            assert.equal(result, false, 'one of the deletes should have been refused');
+            assert.deepEqual(deleteCalls(), ['/legacy/v1/beta/mobile/message/NTUxOjc4OjA']);
+            assert.equal(messages.length, 1, 'expected one error');
+            assert.include(
+                messages[0],
+                "'NTIzOjc4OjA' refused: it is API-triggered and the transactionalSMS definitions could not be checked"
+            );
             return;
         });
     });

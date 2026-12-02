@@ -84,6 +84,60 @@ describe('UTIL', () => {
         });
     });
 
+    describe('getSsjs ================', () => {
+        it('should remove the line break after the opening script tag', () => {
+            assert.equal(
+                Util.getSsjs('<script runat="server">\nPlatform.Load("core", "1.1.1");\n</script>'),
+                'Platform.Load("core", "1.1.1");\n'
+            );
+        });
+
+        it('should remove several empty lines at the start but keep the indentation of the first line', () => {
+            assert.equal(
+                Util.getSsjs('<script runat="server">\n\n\n    var a = 1;\n</script>'),
+                '    var a = 1;\n'
+            );
+        });
+
+        it('should remove lines with only whitespace at the start', () => {
+            assert.equal(
+                Util.getSsjs('<script runat="server">  \n\t\n  var a = 1;\n</script>'),
+                '  var a = 1;\n'
+            );
+        });
+
+        it('should remove empty lines with Windows line breaks at the start', () => {
+            assert.equal(
+                Util.getSsjs('<script runat="server">\r\n\r\nvar a = 1;\r\n</script>'),
+                'var a = 1;\r\n'
+            );
+        });
+
+        it('should return an empty string for an empty SSJS block', () => {
+            assert.strictEqual(Util.getSsjs('<script runat="server"></script>'), '');
+            assert.strictEqual(Util.getSsjs('<script runat="server">\n</script>'), '');
+        });
+
+        it('should return null if there is no SSJS block', () => {
+            assert.isNull(Util.getSsjs('<p>hello</p>'));
+            assert.isNull(Util.getSsjs(''));
+            assert.isNull(
+                Util.getSsjs(
+                    '<script runat="server">var a;</script><script runat="server">var b;</script>'
+                )
+            );
+        });
+
+        it('should keep a deploy and retrieve round trip stable', () => {
+            let code = '\n\nvar a = 1;\n';
+            for (let i = 0; i < 3; i++) {
+                // wrap the code the way Asset and Script do it before deploying
+                code = Util.getSsjs(`<script runat="server">\n${code.trim()}\n</script>`);
+            }
+            assert.equal(code, 'var a = 1;\n');
+        });
+    });
+
     describe('Metadata and REST contracts ================', () => {
         it('should find nested string leaf values without filtering or duplication', () => {
             const metadata = {
