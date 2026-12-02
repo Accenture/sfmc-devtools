@@ -82,6 +82,16 @@ export default class Deployer {
     _deploy(types?: string[] | TypeKeyCombo, keyArr?: string[]): Promise<MultiMetadataTypeMap>;
     /** @type {MultiMetadataTypeMap} */
     metadata: MultiMetadataTypeMap;
+    /**
+     * helper for {@link Deployer._deploy} that adds needed asset subtypes to the cache that were not loaded yet:
+     * those of to-be-deployed assets and those that other to-be-deployed types depend on.
+     * Existing assets that are missing in the cache would be created again instead of updated
+     *
+     * @param {string[] | null} cachedSubTypes already cached subtypes; null for Asset's default
+     * @param {string[]} deployTypes list of metadata types to deploy; can include subtypes!
+     * @returns {Promise.<void>} -
+     */
+    _cacheMissingAssetSubTypes(cachedSubTypes: string[] | null, deployTypes: string[]): Promise<void>;
 }
 export type BuObject = import("../types/mcdev.d.js").BuObject;
 export type CodeExtract = import("../types/mcdev.d.js").CodeExtract;
