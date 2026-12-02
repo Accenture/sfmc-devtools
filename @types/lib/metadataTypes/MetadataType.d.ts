@@ -358,6 +358,14 @@ declare class MetadataType {
      */
     static _postChangeKeyTasks(metadataEntry: MetadataTypeItem, keepMap?: boolean): Promise<void>;
     /**
+     * helper for {@link MetadataType._postChangeKeyTasks} that removes the files of the old key after the key was changed
+     *
+     * @param {string} oldKey key before the update
+     * @param {string} newKey key after the update
+     * @returns {Promise.<void>} -
+     */
+    static _deleteFilesOfOldKey(oldKey: string, newKey: string): Promise<void>;
+    /**
      * Updates a single metadata entry via fuel-soap (generic lib not wrapper)
      *
      * @param {MetadataTypeItem} metadataEntry single metadata entry
