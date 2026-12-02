@@ -6,6 +6,7 @@ import cache from '../lib/util/cache.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
 import DataFilter from '../lib/metadataTypes/DataFilter.js';
+import DataExtensionField from '../lib/metadataTypes/DataExtensionField.js';
 chai.use(chaiFiles);
 
 describe('type: dataFilter', () => {
@@ -40,6 +41,60 @@ describe('type: dataFilter', () => {
                 deployed.filterDefinitionXml,
                 '<FilterDefinition Source="SubscriberAttribute"><ConditionSet Operator="AND"><Condition ID="123" Operator="Equal"><Value>active</Value></Condition></ConditionSet></FilterDefinition>'
             );
+        });
+    });
+
+    describe('shared dataExtension source ================', () => {
+        it('Should not throw if the field cache of the source DE is missing', () => {
+            DataFilter.buObject = { mid: 9001, eid: 9001 };
+            DataFilter.cache = {};
+            const metadata = /** @type {*} */ ({
+                key: 'x',
+                r__source_dataExtension_key: 'missing',
+                c__filterDefinition: {
+                    ConditionSet: { Condition: { '@_ID': '1', '@_Operator': 'Equal' } },
+                },
+            });
+            assert.doesNotThrow(() => DataFilter._resolveFields(metadata, 'postRetrieve'));
+            assert.equal(metadata.c__filterDefinition.ConditionSet.Condition['@_ID'], '1');
+        });
+        it('Should fetch fields of shared DEs from the parent BU', async () => {
+            const origIsShared = DataExtensionField.isSharedDe;
+            const origShared = DataExtensionField.retrieveFieldsForSingleSharedDe;
+            const origCacheDE = DataExtensionField.retrieveForCacheDE;
+            const sharedCalls = [];
+            DataFilter.buObject = { mid: 9002, eid: 9003 };
+            DataFilter.cache = {};
+            DataExtensionField.isSharedDe = (key) => key === 'sharedDe';
+            DataExtensionField.retrieveFieldsForSingleSharedDe = async (key) => {
+                sharedCalls.push(key);
+                return {
+                    f1: { Name: 'Field1', ObjectID: 'id-1', DataExtension: { CustomerKey: key } },
+                };
+            };
+            DataExtensionField.retrieveForCacheDE = async () => ({ metadata: {}, type: 'x' });
+            const origSearch = cache.searchForField;
+            try {
+                // @ts-ignore
+                cache.searchForField = () => 'sharedDe';
+                await DataFilter._cacheDeFields(
+                    /** @type {*} */ ({
+                        a: {
+                            derivedFromObjectTypeName: 'DataExtension',
+                            derivedFromObjectId: 'some-id',
+                        },
+                    }),
+                    'retrieve'
+                );
+            } finally {
+                cache.searchForField = origSearch;
+                DataExtensionField.isSharedDe = origIsShared;
+                DataExtensionField.retrieveFieldsForSingleSharedDe = origShared;
+                DataExtensionField.retrieveForCacheDE = origCacheDE;
+            }
+            assert.deepEqual(sharedCalls, ['sharedDe']);
+            assert.equal(DataFilter.cache[9002].dataExtensionField.sharedDe[0].Name, 'Field1');
+            DataFilter.cache = {};
         });
     });
 
