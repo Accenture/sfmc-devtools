@@ -182,6 +182,12 @@ export default class Mcdev {
      */
     static findBUs(credentialsName: string): Promise<void>;
     /**
+     * Removes the auth sessions mcdev stored between runs
+     *
+     * @returns {void}
+     */
+    static clearSessions(): void;
+    /**
      * Creates docs for supported metadata types in Markdown and/or HTML format
      *
      * @param {string} businessUnit references credentials from properties.json

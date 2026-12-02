@@ -11,11 +11,11 @@ const authUrl = 'https://mct0l7nxfq2r988t1kxfy8sc4xxx.auth.marketingcloudapis.co
  * Create a synchronous in-memory session store for isolated auth tests.
  *
  * @param {Record<string, unknown>} [initial] initial values
- * @returns {{store: {get: (key: string) => unknown, set: (key: string, value: unknown) => void, clear: () => void}, values: Record<string, unknown>, calls: {get: string[], set: string[], clear: number}}} fake store state
+ * @returns {{store: {get: (key: string) => unknown, set: (key: string, value: unknown) => void, remove: (predicate: (key: string) => boolean) => void, clear: () => void}, values: Record<string, unknown>, calls: {get: string[], set: string[], remove: string[], clear: number}}} fake store state
  */
 function createFakeStore(initial = {}) {
     const values = { ...initial };
-    const calls = { get: [], set: [], clear: 0 };
+    const calls = { get: [], set: [], remove: [], clear: 0 };
     return {
         values,
         calls,
@@ -40,6 +40,22 @@ function createFakeStore(initial = {}) {
             set(key, value) {
                 calls.set.push(key);
                 values[key] = value;
+            },
+            /**
+             * Remove matching fake session values.
+             *
+             * @param {(key: string) => boolean} predicate returns true for keys to remove
+             * @returns {void}
+             */
+            remove(predicate) {
+                for (const key of Object.keys(values)) {
+                    if (!predicate(key)) {
+                        continue;
+                    }
+
+                    calls.remove.push(key);
+                    delete values[key];
+                }
             },
             /**
              * Clear fake session values.
@@ -135,7 +151,7 @@ describe('AUTH SDK V4 BOUNDARY', () => {
             account_id: 123456,
             auth_url: authUrl,
             access_token: 'cached-token',
-            expiration: process.hrtime()[0] + 1200,
+            expiration: Date.now() + 1_200_000,
             scope: ['email_read', 'email_send'],
         };
         const fake = createFakeStore();
@@ -154,7 +170,11 @@ describe('AUTH SDK V4 BOUNDARY', () => {
     });
 
     it('looks up client_id|mid sessions and writes refreshes synchronously to that key', () => {
-        const session = { access_token: 'cached-token', scope: ['email_read'] };
+        const session = {
+            access_token: 'cached-token',
+            scope: ['email_read'],
+            requested_scope: [],
+        };
         const fake = createFakeStore({ 'client-id|123456': session });
         const constructed = [];
         /**
@@ -235,6 +255,140 @@ describe('AUTH SDK V4 BOUNDARY', () => {
 
         createAuth({ sessionStore: fake.store, SDKConstructor: SDK });
 
-        assert.deepEqual(fake.calls, { get: [], set: [], clear: 0 });
+        assert.deepEqual(fake.calls, { get: [], set: [], remove: [], clear: 0 });
+    });
+
+    describe('stale sessions (#2742)', () => {
+        const authFile = {
+            credential: { client_id: 'client-id', client_secret: 'secret', auth_url: authUrl },
+        };
+        const context = { credential: 'credential', businessUnit: 'unit', mid: '123456' };
+
+        /**
+         * creates an auth service with an SDK stand-in that records what it was built with
+         *
+         * @param {Record<string, unknown>} [stored] initial session store content
+         * @returns {{auth: ReturnType<typeof createAuth>, fake: ReturnType<typeof createFakeStore>, constructed: {authObject: Record<string, unknown>, options: {eventHandlers: {onRefresh: function(object): void}}}[]}} auth, store and SDK inputs
+         */
+        function createRecordingAuth(stored) {
+            const fake = createFakeStore(stored);
+            const constructed = [];
+            /**
+             * SDK stand-in
+             */
+            class FakeSDK {
+                /**
+                 * Capture SDK construction inputs.
+                 *
+                 * @param {unknown} authObject authentication object
+                 * @param {object} options SDK options
+                 */
+                constructor(authObject, options) {
+                    constructed.push({ authObject, options });
+                }
+            }
+            const auth = createAuth({
+                sessionStore: fake.store,
+                SDKConstructor: /** @type {typeof SDK} */ (/** @type {unknown} */ (FakeSDK)),
+            });
+            Object.defineProperty(File, 'readJsonSync', {
+                value: () => structuredClone(authFile),
+                writable: true,
+            });
+            return { auth, fake, constructed };
+        }
+
+        it('ignores a stored session without requested_scope (written by mcdev 10.3.0) and logs in fresh', () => {
+            const { auth, constructed } = createRecordingAuth({
+                'client-id|123456': {
+                    access_token: 'old-token',
+                    expiration: Date.now() + 1_200_000,
+                    scope: ['email_read'],
+                },
+            });
+
+            auth.getSDK(context);
+
+            assert.equal(constructed[0].authObject.access_token, undefined);
+            assert.equal(constructed[0].authObject.client_id, 'client-id');
+            assert.equal(constructed[0].authObject.account_id, '123456');
+        });
+
+        it('reuses a stored session that has requested_scope', () => {
+            const session = {
+                access_token: 'stored-token',
+                expiration: Date.now() + 1_200_000,
+                scope: ['email_read'],
+                requested_scope: [],
+            };
+            const { auth, constructed } = createRecordingAuth({ 'client-id|123456': session });
+
+            auth.getSDK(context);
+
+            assert.equal(constructed[0].authObject.access_token, 'stored-token');
+        });
+
+        it('dropSession forgets the session of that BU so the next getSDK logs in fresh', () => {
+            const session = { access_token: 'stored-token', scope: [], requested_scope: [] };
+            const { auth, fake, constructed } = createRecordingAuth({
+                'client-id|123456': session,
+                'client-id|999999': session,
+            });
+
+            const first = auth.getSDK(context);
+            auth.dropSession(context);
+            const second = auth.getSDK(context);
+
+            assert.notEqual(first, second);
+            assert.equal(constructed[1].authObject.access_token, undefined);
+            assert.deepEqual(Object.keys(fake.values), ['client-id|999999']);
+        });
+
+        it('keeps the granted scopes of a refresh as array, also when the server sent none', () => {
+            const { auth, fake, constructed } = createRecordingAuth();
+            auth.getSDK(context);
+            const onRefresh = constructed[0].options.eventHandlers.onRefresh;
+
+            onRefresh({ access_token: 'a', scope: 'email_read email_send', requested_scope: [] });
+            assert.deepEqual(
+                /** @type {{scope: string[]}} */ (fake.values['client-id|123456']).scope,
+                ['email_read', 'email_send']
+            );
+            onRefresh({ access_token: 'b', scope: ['email_read'], requested_scope: [] });
+            assert.deepEqual(
+                /** @type {{scope: string[]}} */ (fake.values['client-id|123456']).scope,
+                ['email_read']
+            );
+        });
+
+        it('saveCredential removes all stored sessions of that installed package before testing it', async () => {
+            const stale = { access_token: 'stale', scope: ['email_read'], requested_scope: [] };
+            const fake = createFakeStore({
+                'client-id|1': stale,
+                'client-id|2': stale,
+                'other-client|1': stale,
+            });
+            const auth = createAuth({ sessionStore: fake.store, SDKConstructor: SDK });
+            Object.defineProperties(File, {
+                pathExists: { value: async () => false, writable: true },
+                writeJSONToFile: { value: async () => {}, writable: true },
+            });
+            apiMock
+                .onPost('/v2/token')
+                .reply(200, { access_token: 'fresh', expires_in: 1200, scope: 'email_read' });
+
+            await auth.saveCredential(
+                {
+                    client_id: 'client-id',
+                    client_secret: 'client-secret',
+                    auth_url: authUrl,
+                    account_id: 1,
+                },
+                'new-credential'
+            );
+
+            assert.deepEqual(fake.calls.remove.toSorted(), ['client-id|1', 'client-id|2']);
+            assert.ok(fake.values['other-client|1'], 'sessions of other packages stay');
+        });
     });
 });

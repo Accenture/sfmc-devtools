@@ -29,8 +29,9 @@ declare namespace BusinessUnit {
      *
      * @param {import('sfmc-sdk').default} client SDK instance used for the failed request
      * @param {boolean} isReusedSession true if the token existed before the request
+     * @param {string} credentialsName identifying name of the installed package / project
      * @returns {void}
      */
-    function _logPermissionGuidance(client: import("sfmc-sdk").default, isReusedSession: boolean): void;
+    function _logPermissionGuidance(client: import("sfmc-sdk").default, isReusedSession: boolean, credentialsName: string): void;
 }
 //# sourceMappingURL=businessUnit.d.ts.map
