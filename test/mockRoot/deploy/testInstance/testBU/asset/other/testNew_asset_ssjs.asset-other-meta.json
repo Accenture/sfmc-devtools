@@ -1,0 +1,19 @@
+{
+    "customerKey": "testNew_asset_ssjs",
+    "assetType": {
+        "name": "codesnippetblock",
+        "displayName": "Code Snippet Block"
+    },
+    "fileProperties": {
+        "fileName": "testNew_asset_ssjs"
+    },
+    "name": "testNew_asset_ssjs",
+    "description": "bla bla",
+    "memberId": 9999999,
+    "status": {
+        "name": "Draft"
+    },
+    "availableViews": [],
+    "modelVersion": 2,
+    "r__folder_Path": "Content Builder"
+}
