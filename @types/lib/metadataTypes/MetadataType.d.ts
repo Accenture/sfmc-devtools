@@ -317,6 +317,18 @@ declare class MetadataType {
     static createOrUpdate(metadataMap: MetadataTypeMap, metadataKey: string, hasError: boolean, metadataToUpdate: MetadataTypeItemDiff[], metadataToCreate: MetadataTypeItem[]): Promise<"create" | "update" | "skip">;
     /**
      * helper for {@link MetadataType.createOrUpdate}
+     * --changeKeyField and --changeKeyValue only change the key of existing items. If the item was not found under the key
+     * in the deploy package but an item with the new key exists, its key was most likely changed by an earlier deploy.
+     * Creating the item again then usually fails (e.g. because the name is taken), so explain what happened.
+     *
+     * @param {MetadataTypeItem} metadataItem item that is about to be created
+     * @param {string} metadataKey key of the item in the deploy package
+     * @param {number} maxKeyLength maximum key length of the type
+     * @returns {void}
+     */
+    static _warnIfKeyAlreadyChanged(metadataItem: MetadataTypeItem, metadataKey: string, maxKeyLength: number): void;
+    /**
+     * helper for {@link MetadataType.createOrUpdate}
      *
      * @param {MetadataTypeItem} metadataItem to be deployed item
      * @returns {MetadataTypeItem} cached item or undefined
