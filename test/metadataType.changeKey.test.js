@@ -165,6 +165,40 @@ async function runUpdates(type, metadataMap, order, failingKey) {
     await waitForCleanups(order.filter((key) => key !== failingKey).length);
 }
 
+/**
+ * runs createOrUpdate for an item that is not cached under its key while capturing warnings
+ *
+ * @param {string} type metadata type
+ * @param {string} cachedKey key of the item that exists on the BU
+ * @param {object} options deploy options
+ * @returns {Promise.<{action: string, messages: string[]}>} action of createOrUpdate and warnings
+ */
+async function createCapturing(type, cachedKey, options) {
+    const Type = MetadataTypeInfo[type];
+    const { keyField, nameField, idField, bodyIteratorField } = Type.definition;
+    const descriptionField = bodyIteratorField === 'Results' ? 'Description' : 'description';
+    cache.setMetadata(type, {
+        [cachedKey]: { [nameField]: 'name', [keyField]: cachedKey, [idField]: 'id' },
+    });
+    /** @type {{Fields?: object[]} & Object.<string, string>} */
+    const item = { [nameField]: 'name', [keyField]: OLD, [descriptionField]: NEW };
+    if (type === 'dataExtension') {
+        item.Fields = [];
+    }
+    const metadataMap = { [OLD]: item };
+    handler.setOptions(
+        options.changeKeyField ? { ...options, changeKeyField: descriptionField } : options
+    );
+    const toCreate = [];
+    const { result, messages } = await testUtils.runCapturing('warn', () => {
+        // the capture is applied when the logger starts, as it would at the start of a deploy
+        Util.startLogger();
+        return Type.createOrUpdate(metadataMap, OLD, false, [], toCreate);
+    });
+    assert.lengthOf(toCreate, 1, 'item should still be created');
+    return { action: result, messages };
+}
+
 describe('MetadataType: change key', () => {
     beforeEach(() => {
         testUtils.mockSetup();
@@ -279,6 +313,49 @@ describe('MetadataType: change key', () => {
             assert.deepEqual(await getFiles(`${RETRIEVE_DIR}/query`, key), filesBefore);
             assert.equal(cache.getByKey('query', key)?.key, key);
             assert.equal(cache.getByKey('query', takenKey)?.key, takenKey);
+        });
+    });
+
+    describe('create', () => {
+        beforeEach(() => {
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+        });
+
+        for (const type of ['dataExtension', 'query']) {
+            for (const option of ['changeKeyField', 'changeKeyValue']) {
+                it(`${type}: Should explain that the key was already changed if the old key is missing and the new key exists - ${option}`, async () => {
+                    const { action, messages } = await createCapturing(type, NEW, {
+                        [option]: option === 'changeKeyField' ? true : NEW,
+                    });
+                    assert.equal(action, 'create');
+                    const hints = messages.filter((m) =>
+                        m.includes(`new key ${NEW} already exists`)
+                    );
+                    assert.lengthOf(hints, 1, messages.join('\n'));
+                    assert.include(hints[0], `${type} ${OLD} was not found`);
+                    assert.include(hints[0], `--${option}`);
+                });
+            }
+
+            it(`${type}: Should not warn about the key if neither the old nor the new key exist - changeKeyField`, async () => {
+                const { action, messages } = await createCapturing(type, OTHER, {
+                    changeKeyField: true,
+                });
+                assert.equal(action, 'create');
+                assert.isEmpty(messages.filter((m) => m.includes('already exists')));
+            });
+        }
+
+        it('dataExtension: Should check the new key including --keySuffix - changeKeyField', async () => {
+            const { messages } = await createCapturing('dataExtension', NEW + '_DEV', {
+                changeKeyField: true,
+                keySuffix: '_DEV',
+            });
+            assert.lengthOf(
+                messages.filter((m) => m.includes(`new key ${NEW}_DEV already exists`)),
+                1,
+                messages.join('\n')
+            );
         });
     });
 
