@@ -18,7 +18,7 @@
 **Notifications:**
 
 * Complete: complete@test.accenture.com
-* Error: error@test.accenture.com ("test")
+* Error: error@test.accenture.com, error2@test.accenture.com ("test")
 
 | Step 1<br>_<small>-</small>_ |
 | --- |
