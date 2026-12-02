@@ -1,0 +1,49 @@
+{
+    "id": 1322780,
+    "customerKey": "testNew_asset_ssjs",
+    "objectID": "6a1d0c2e-4b8f-4c55-9a7d-2f3e8b1c9d40",
+    "assetType": {
+        "id": 220,
+        "name": "codesnippetblock",
+        "displayName": "Code Snippet Block"
+    },
+    "fileProperties": {
+        "fileName": "testNew_asset_ssjs"
+    },
+    "name": "testNew_asset_ssjs",
+    "description": "bla bla",
+    "owner": {
+        "id": 700304523,
+        "email": "",
+        "name": "SFMC DEVOPS app user",
+        "userId": "700304523"
+    },
+    "createdDate": "2024-05-07T05:08:46.927-06:00",
+    "createdBy": {
+        "id": 700304523,
+        "email": "",
+        "name": "SFMC DEVOPS app user",
+        "userId": "700304523"
+    },
+    "modifiedDate": "2024-05-07T05:08:46.927-06:00",
+    "modifiedBy": {
+        "id": 700304523,
+        "email": "",
+        "name": "SFMC DEVOPS app user",
+        "userId": "700304523"
+    },
+    "enterpriseId": 1111111,
+    "memberId": 9999999,
+    "status": {
+        "id": 1,
+        "name": "Draft"
+    },
+    "category": {
+        "id": 89397,
+        "name": "Content Builder",
+        "parentId": 0
+    },
+    "content": "<script runat=\"server\">\nPlatform.Load(\"core\", \"1.1.1\");\nWrite(\"hello\");\n</script>",
+    "availableViews": [],
+    "modelVersion": 2
+}

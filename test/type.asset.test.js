@@ -869,6 +869,46 @@ describe('type: asset', () => {
             );
             return;
         });
+
+        it('Should create an SSJS code snippet without adding empty lines at the start', async () => {
+            // GIVEN an SSJS file that starts with empty lines and does not end on a line break
+            await File.writeToFile(
+                ['./deploy/testInstance/testBU/asset/other'],
+                'testNew_asset_ssjs.asset-other-meta',
+                'ssjs',
+                '\n\nPlatform.Load("core", "1.1.1");\nWrite("hello");'
+            );
+            // WHEN
+            const deployResult = await handler.deploy(
+                'testInstance/testBU',
+                ['asset'],
+                ['testNew_asset_ssjs']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.equal(
+                deployResult['testInstance/testBU']?.asset
+                    ? Object.keys(deployResult['testInstance/testBU']?.asset).length
+                    : 0,
+                1,
+                'Unexpected number of assets deployed'
+            );
+            const upsertCallout = testUtils.getRestCallout('post', '/asset/v1/content/assets/');
+            assert.equal(
+                upsertCallout?.content,
+                '<script runat="server">\nPlatform.Load("core", "1.1.1");\nWrite("hello");\n</script>',
+                'SSJS must be wrapped without empty lines at the start'
+            );
+            // the retrieved copy of the deployed item must start with the first line of code
+            const retrieved = await getActualFile('testNew_asset_ssjs', 'other', 'ssjs');
+            assert.isString(retrieved, 'retrieved SSJS file not found');
+            assert.match(
+                retrieved,
+                /^Platform\.Load\(/,
+                'retrieved SSJS file must start with the first line of code'
+            );
+            return;
+        });
     });
 
     describe('Templating ================', () => {
@@ -1187,6 +1227,56 @@ describe('type: asset', () => {
             assert.deepEqual(
                 await getActualTemplateJson(templatingKey, 'block'),
                 expectedTemplateJson
+            );
+            return;
+        });
+
+        it('Should build an SSJS code snippet without adding empty lines at the start', async () => {
+            // GIVEN a template of a code snippet block with SSJS
+            await File.writeJSONToFile(
+                ['./template/asset/other'],
+                'testExisting_asset_ssjs.asset-other-meta',
+                {
+                    customerKey: '{{{prefix}}}asset_ssjs',
+                    assetType: { name: 'codesnippetblock', displayName: 'Code Snippet Block' },
+                    fileProperties: { fileName: '{{{prefix}}}asset_ssjs' },
+                    name: '{{{prefix}}}asset_ssjs',
+                    status: { name: 'Draft' },
+                    availableViews: [],
+                    modelVersion: 2,
+                    r__folder_Path: 'Content Builder',
+                }
+            );
+            const code = 'Platform.Load("core", "1.1.1");\nWrite("hello");\n';
+            await File.writeToFile(
+                ['./template/asset/other'],
+                'testExisting_asset_ssjs.asset-other-meta',
+                'ssjs',
+                code
+            );
+            // WHEN
+            const definitions = await handler.buildDefinition(
+                'testInstance/testBU',
+                'asset',
+                ['testExisting_asset_ssjs'],
+                ['testTargetMarket']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'buildDefinition should not have thrown an error');
+            assert.equal(
+                definitions.asset ? Object.keys(definitions.asset).length : 0,
+                1,
+                'unexpected number of assets built'
+            );
+            assert.equal(
+                await getActualDeployFile('testTemplated_asset_ssjs', 'other', 'ssjs'),
+                code,
+                'built SSJS file must start with the first line of code'
+            );
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                0,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
         });
