@@ -93,9 +93,23 @@ declare class Asset extends MetadataType {
      *
      * @param {MetadataTypeItem} metadataEntry a single metadata Entry
      * @param {object} apiResponse varies depending on the API call
+     * @param {AssetItem} [metadata] like metadataEntry but before non-updateable fields were stripped
      * @returns {Promise.<object>} apiResponse, potentially modified
      */
-    static postUpdateTasks(metadataEntry: MetadataTypeItem, apiResponse: object): Promise<object>;
+    static postUpdateTasks(metadataEntry: MetadataTypeItem, apiResponse: object, metadata?: AssetItem): Promise<object>;
+    /**
+     * keys (prefixed with the BU's retrieve path) of assets that were updated and whose old files still need to be cleaned up
+     *
+     * @type {Set.<string>}
+     */
+    static _cleanupOnSave: Set<string>;
+    /**
+     * returns the retrieve path of the current BU
+     *
+     * @private
+     * @returns {string} path to the retrieve folder of the current BU
+     */
+    private static _getBasePath;
     /**
      * Creates a single asset
      *
@@ -372,6 +386,16 @@ declare class Asset extends MetadataType {
      * @returns {Promise.<string>} metadata in string form
      */
     static readSecondaryFolder(templateDir: string, typeDirArr: string[], templateName: string, fileName: string): Promise<string>;
+    /**
+     * helper for {@link Asset.getFilesToCommit}, {@link Asset.postDeleteTasks} and {@link Asset.saveToDisk}
+     * finds all files of one asset in the retrieve folder
+     *
+     * @private
+     * @param {string} key customerkey of the asset
+     * @param {string} basePath retrieve path of the current BU
+     * @returns {Promise.<{files: string[], codeFiles: string[], ownFolder?: string}>} all files of the asset (json, extracted code and binary), only the extracted code files (incl. other extensions of the same name) and the asset's own folder if it has one
+     */
+    private static _getFilesOfKey;
     /**
      * helper to allow us to select single metadata entries via REST
      *

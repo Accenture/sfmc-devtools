@@ -17,5 +17,20 @@ export type TemplateMap = import("../../types/mcdev.d.js").TemplateMap;
 export type TypeKeyCombo = import("../../types/mcdev.d.js").TypeKeyCombo;
 declare namespace BusinessUnit {
     function refreshBUProperties(properties: Mcdevrc, credentialsName: string): Promise<boolean>;
+    /**
+     * checks if SFMC refused the request for lack of permissions
+     *
+     * @param {Error} ex error thrown by sfmc-sdk
+     * @returns {boolean} true for SOAP's "API Permission Failed" (loading the BUs only uses SOAP)
+     */
+    function _isPermissionError(ex: Error): boolean;
+    /**
+     * explains what to do if loading the BUs failed with a permission error
+     *
+     * @param {import('sfmc-sdk').default} client SDK instance used for the failed request
+     * @param {string} credentialsName identifying name of the installed package / project
+     * @returns {void}
+     */
+    function _logPermissionGuidance(client: import("sfmc-sdk").default, credentialsName: string): void;
 }
 //# sourceMappingURL=businessUnit.d.ts.map

@@ -16,6 +16,13 @@ declare namespace sessionStore {
      */
     function set(key: string, value: unknown): void;
     /**
+     * Remove the stored sessions whose key matches, while preserving all other keys.
+     *
+     * @param {function(string): boolean} predicate returns true for keys to remove
+     * @returns {void}
+     */
+    function remove(predicate: (arg0: string) => boolean): void;
+    /**
      * Remove all stored sessions.
      *
      * @returns {void}
