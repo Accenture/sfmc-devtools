@@ -9,6 +9,7 @@ import auth, { createAuth } from '../lib/util/auth.js';
 import BusinessUnit from '../lib/util/businessUnit.js';
 import File from '../lib/util/file.js';
 import Init from '../lib/util/init.js';
+import Cli from '../lib/util/cli.js';
 import config from '../lib/util/config.js';
 import { Util } from '../lib/util/util.js';
 import { runCapturing } from './utils.js';
@@ -57,14 +58,22 @@ const successResponse = retrieveResponse(
  * creates an in-memory session store
  *
  * @param {Record<string, unknown>} [initial] stored sessions
- * @returns {{get: (key: string) => unknown, set: (key: string, value: unknown) => void, clear: () => void}} store
+ * @returns {{get: (key: string) => unknown, set: (key: string, value: unknown) => void, remove: (predicate: (key: string) => boolean) => void, clear: () => void, values: Record<string, unknown>}} store
  */
 function createFakeStore(initial = {}) {
     const values = { ...initial };
     return {
+        values,
         get: (key) => values[key],
         set: (key, value) => {
             values[key] = value;
+        },
+        remove: (predicate) => {
+            for (const key of Object.keys(values)) {
+                if (predicate(key)) {
+                    delete values[key];
+                }
+            }
         },
         clear: () => {
             for (const key of Object.keys(values)) {
@@ -78,16 +87,37 @@ function createFakeStore(initial = {}) {
  * swaps the methods of the shared auth for those of an isolated one
  *
  * @param {Record<string, unknown>} [storedSessions] initial session store content
- * @returns {void}
+ * @returns {ReturnType<typeof createFakeStore>} the isolated session store
  */
 function useIsolatedAuth(storedSessions) {
+    const store = createFakeStore(storedSessions);
     const isolated = createAuth({
-        sessionStore: createFakeStore(storedSessions),
+        sessionStore: store,
         SDKConstructor: SDK,
     });
     auth.getSDK = isolated.getSDK;
     auth.saveCredential = isolated.saveCredential;
     auth.clearSessions = isolated.clearSessions;
+    return store;
+}
+
+/**
+ * a session as sfmc-sdk 4.0.3 returns it, stored by an earlier run
+ *
+ * @returns {Record<string, unknown>} stored session
+ */
+function storedSession() {
+    return {
+        client_id: clientId,
+        client_secret: clientSecret,
+        auth_url: authUrl,
+        account_id: eid,
+        access_token: storedToken,
+        expiration: Date.now() + 1_000_000,
+        scope: ['email_read'],
+        requested_scope: [],
+        soap_instance_url: soapUrl,
+    };
 }
 
 /**
@@ -282,29 +312,78 @@ describe('BUSINESS UNIT PERMISSION GUIDANCE', function () {
             assert.ok(warnings.at(-1).includes(waitHint));
         });
 
-        it('names the reused session first and lists no scopes when an earlier session was reused', async () => {
-            useIsolatedAuth({
-                [`${clientId}|${eid}`]: {
-                    client_id: clientId,
-                    client_secret: clientSecret,
-                    auth_url: authUrl,
-                    account_id: eid,
-                    access_token: storedToken,
-                    expiration: process.hrtime()[0] + 1000,
-                    scope: ['email_read'],
-                    soap_instance_url: soapUrl,
-                },
-            });
+        it('ignores a session stored by mcdev 10.3.0 (no requested_scope) and logs in fresh', async () => {
+            const legacy = storedSession();
+            delete legacy.requested_scope;
+            const store = useIsolatedAuth({ [`${clientId}|${eid}`]: legacy });
+            apiMock.onPost('/Service.asmx').reply(200, successResponse);
+
+            const { result } = await refresh();
+
+            assert.equal(result, true);
+            assert.equal(apiMock.history.post.filter((r) => r.url === '/v2/token').length, 1);
+            const soapCalls = apiMock.history.post.filter((r) => r.url === '/Service.asmx');
+            assert.equal(soapCalls.length, 1);
+            assert.ok(soapCalls[0].data.includes(freshToken));
+            const replaced = /** @type {{access_token: string, requested_scope: string[]}} */ (
+                store.values[`${clientId}|${eid}`]
+            );
+            assert.equal(replaced.access_token, freshToken);
+            assert.deepEqual(replaced.requested_scope, []);
+        });
+
+        it('retries once with a new login when a stored session gets a permission error', async () => {
+            const store = useIsolatedAuth({ [`${clientId}|${eid}`]: storedSession() });
+            apiMock
+                .onPost('/Service.asmx')
+                .replyOnce(200, permissionStatus)
+                .onPost('/Service.asmx')
+                .replyOnce(200, successResponse);
+
+            const { result, warnings, errors, businessUnits } = await refresh();
+
+            assert.equal(result, true);
+            assert.deepEqual(errors, []);
+            assert.deepEqual(warnings, []);
+            assert.deepEqual(businessUnits, { _ParentBU_: 1111111, Child_BU: 2222222 });
+            assert.equal(apiMock.history.post.filter((r) => r.url === '/v2/token').length, 1);
+            const soapCalls = apiMock.history.post.filter((r) => r.url === '/Service.asmx');
+            assert.equal(soapCalls.length, 2);
+            assert.ok(soapCalls[0].data.includes(storedToken));
+            assert.ok(soapCalls[1].data.includes(freshToken));
+            assert.equal(
+                /** @type {{access_token: string}} */ (store.values[`${clientId}|${eid}`])
+                    .access_token,
+                freshToken
+            );
+        });
+
+        it('retries only once and then explains the error of the new login', async () => {
+            useIsolatedAuth({ [`${clientId}|${eid}`]: storedSession() });
             apiMock.onPost('/Service.asmx').reply(200, permissionStatus);
 
             const { result, warnings, errors } = await refresh();
 
             assert.equal(result, null);
-            assert.equal(apiMock.history.post.filter((r) => r.url === '/v2/token').length, 0);
+            assert.equal(apiMock.history.post.filter((r) => r.url === '/v2/token').length, 1);
+            const soapCalls = apiMock.history.post.filter((r) => r.url === '/Service.asmx');
+            assert.equal(soapCalls.length, 2);
+            assert.ok(soapCalls[1].data.includes(freshToken));
             assert.ok(errors[0].includes('API Permission Failed'));
-            assert.ok(warnings[0].startsWith(permissionHint + '. mcdev reused a session'));
-            assert.ok(warnings.every((w) => !w.startsWith('Scopes known to mcdev')));
+            // the guidance is about the new login, not the reused session
+            assert.ok(warnings[0].startsWith(permissionHint + '. Possible reasons'));
+            assert.ok(warnings.some((w) => w.startsWith('Scopes known to mcdev')));
+            assert.ok(warnings.at(-1).includes(`mcdev reloadBUs ${credentialName}`));
+            assert.ok(warnings.at(-1).includes('mcdev clearSessions'));
             assertNoSecrets([...warnings, ...errors]);
+        });
+
+        it('does not retry a permission error of a new login', async () => {
+            apiMock.onPost('/Service.asmx').reply(200, permissionStatus);
+
+            await refresh();
+
+            assert.equal(apiMock.history.post.filter((r) => r.url === '/Service.asmx').length, 1);
         });
 
         for (const { label, setup, expected } of [
@@ -396,6 +475,40 @@ describe('BUSINESS UNIT PERMISSION GUIDANCE', function () {
             });
         }
 
+        it('writes .mcdevrc.json with the credential and _ParentBU_ when loading the BUs fails for a new project', async () => {
+            apiMock.onPost('/Service.asmx').reply(200, permissionStatus);
+            Util.skipInteraction = {
+                client_id: clientId,
+                client_secret: clientSecret,
+                auth_url: authUrl,
+                account_id: eid,
+                credentialName,
+            };
+
+            const { result, warnings } = await capture(() => Cli.initMcdevConfig());
+
+            assert.equal(result, null);
+            const saved = await File.readJSON(Util.configFileName);
+            assert.deepEqual(saved.credentials, {
+                [credentialName]: { eid, businessUnits: { _ParentBU_: eid } },
+            });
+            assert.ok(
+                warnings.at(-1).includes(`run 'mcdev reloadBUs ${credentialName}'`),
+                'tells the user how to load the BUs later'
+            );
+            assertNoSecrets(warnings);
+        });
+
+        it('does not overwrite the config when updating a credential fails to load the BUs', async () => {
+            apiMock.onPost('/Service.asmx').reply(200, permissionStatus);
+
+            await runInit();
+
+            const saved = await File.readJSON(Util.configFileName);
+            assert.deepEqual(saved.credentials[credentialName].businessUnits, { _ParentBU_: eid });
+            assert.equal(saved.version, undefined, 'config file was not rewritten');
+        });
+
         it('gives no permission guidance on success', async () => {
             apiMock.onPost('/Service.asmx').reply(200, successResponse);
 
@@ -403,6 +516,20 @@ describe('BUSINESS UNIT PERMISSION GUIDANCE', function () {
 
             assert.ok(errors.every((e) => !e.startsWith('Credentials failure.')));
             assert.ok(warnings.every((w) => !w.startsWith(permissionHint)));
+        });
+    });
+
+    describe('mcdev clearSessions', () => {
+        it('clears the stored sessions', async () => {
+            let calls = 0;
+            // stub: the real method would empty the user's sessions file
+            auth.clearSessions = () => {
+                calls += 1;
+            };
+
+            await capture(async () => handler.clearSessions());
+
+            assert.equal(calls, 1);
         });
     });
 });

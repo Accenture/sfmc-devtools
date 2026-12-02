@@ -78,7 +78,7 @@
     "prettier": "3.10.1",
     "prettier-plugin-sfmc": "2.3.3",
     "semver": "7.8.6",
-    "sfmc-sdk": "4.0.2",
+    "sfmc-sdk": "4.0.3",
     "winston": "3.19.0",
     "yargs": "18.2.0"
   },
