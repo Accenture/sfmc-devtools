@@ -21,7 +21,7 @@ declare namespace BusinessUnit {
      * checks if SFMC refused the request for lack of permissions
      *
      * @param {Error} ex error thrown by sfmc-sdk
-     * @returns {boolean} true for SOAP's "API Permission Failed"
+     * @returns {boolean} true for SOAP's "API Permission Failed" (loading the BUs only uses SOAP)
      */
     function _isPermissionError(ex: Error): boolean;
     /**

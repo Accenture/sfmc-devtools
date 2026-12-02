@@ -98,7 +98,6 @@ function useIsolatedAuth(storedSessions) {
     auth.getSDK = isolated.getSDK;
     auth.saveCredential = isolated.saveCredential;
     auth.clearSessions = isolated.clearSessions;
-    auth.dropSession = isolated.dropSession;
     return store;
 }
 
@@ -204,7 +203,6 @@ describe('BUSINESS UNIT PERMISSION GUIDANCE', function () {
         getSDK: auth.getSDK,
         saveCredential: auth.saveCredential,
         clearSessions: auth.clearSessions,
-        dropSession: auth.dropSession,
         cloud: Init._checkPathForCloud,
         skip: Util.skipInteraction,
     };
@@ -256,7 +254,6 @@ describe('BUSINESS UNIT PERMISSION GUIDANCE', function () {
         auth.getSDK = originals.getSDK;
         auth.saveCredential = originals.saveCredential;
         auth.clearSessions = originals.clearSessions;
-        auth.dropSession = originals.dropSession;
         Init._checkPathForCloud = originals.cloud;
         Util.skipInteraction = originals.skip;
         config.properties = originalProperties;
