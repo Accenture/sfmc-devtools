@@ -5,6 +5,7 @@ const expect = chai.expect;
 import chaiFiles from 'chai-files';
 import cache from '../lib/util/cache.js';
 import * as testUtils from './utils.js';
+import File from '../lib/util/file.js';
 import handler from '../lib/index.js';
 import Automation from '../lib/metadataTypes/Automation.js';
 chai.use(chaiFiles);
@@ -357,6 +358,11 @@ describe('type: automation', function () {
                         notificationType: 'Error',
                         body: 'test updated',
                     },
+                    {
+                        definition: 'error2-updated@test.accenture.com',
+                        notificationType: 'Error',
+                        body: 'test updated',
+                    },
                 ],
                 'notifications of the deployment package should have been sent'
             );
@@ -409,6 +415,118 @@ describe('type: automation', function () {
                 ),
                 null,
                 'notifications should not have been sent'
+            );
+            return;
+        });
+
+        it('Should send one notification worker per email address', async () => {
+            // WHEN
+            const { messages } = await testUtils.runCapturing('info', () =>
+                handler.deploy('testInstance/testBU', ['automation'], ['testExisting_automation'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            const notificationCallout = testUtils.getRestCallout(
+                'post',
+                '/legacy/v1/beta/automations/notifications/RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow'
+            );
+            assert.deepEqual(
+                notificationCallout?.workers?.map((worker) => ({
+                    definition: worker.definition,
+                    notificationType: worker.notificationType,
+                    body: worker.body,
+                })),
+                [
+                    {
+                        definition: 'error-updated@test.accenture.com',
+                        notificationType: 'Error',
+                        body: 'test updated',
+                    },
+                    {
+                        definition: 'error2-updated@test.accenture.com',
+                        notificationType: 'Error',
+                        body: 'test updated',
+                    },
+                ],
+                'SFMC needs one worker per email address'
+            );
+            assert.equal(
+                messages.some((message) =>
+                    message.includes(
+                        " - updated notifications for automation 'testExisting_automation'"
+                    )
+                ),
+                true,
+                'expected the notification update to be logged. Got: ' + JSON.stringify(messages)
+            );
+            return;
+        });
+
+        it('Should remove notifications of an existing automation deployed without them, but not send any for a new one', async () => {
+            // GIVEN the existing automation has no notifications in the deployment package
+            const path =
+                './deploy/testInstance/testBU/automation/testExisting_automation.automation-meta.json';
+            const item = await File.readJSON(path);
+            delete item.notifications;
+            await File.writeJSON(path, item);
+            // WHEN
+            const { messages } = await testUtils.runCapturing('info', () =>
+                handler.deploy(
+                    'testInstance/testBU',
+                    ['automation', 'verification'],
+                    ['testExisting_automation', 'testNew_automation', 'testNew_automation__s1.7']
+                )
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            const notificationCallouts = testUtils.getRestCallout(
+                'post',
+                '/legacy/v1/beta/automations/notifications/%',
+                true
+            );
+            assert.deepEqual(
+                notificationCallouts?.map((callout) => ({
+                    programId: callout.programId,
+                    workers: callout.workers,
+                })),
+                [
+                    {
+                        programId: 'RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow',
+                        workers: [],
+                    },
+                ],
+                'only the existing automation should get an empty notification update'
+            );
+            assert.equal(
+                messages.some((message) =>
+                    message.includes(
+                        " - removed notifications for automation 'testExisting_automation'"
+                    )
+                ),
+                true,
+                'expected the notification removal to be logged. Got: ' + JSON.stringify(messages)
+            );
+            return;
+        });
+
+        it('Should not log a notification update that failed', async () => {
+            // GIVEN SFMC refuses the notification update
+            testUtils.mockRESTError(
+                '/legacy/v1/beta/automations/notifications/RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow',
+                400,
+                undefined,
+                'post'
+            );
+            // WHEN
+            const { messages } = await testUtils.runCapturing('info', () =>
+                handler.deploy('testInstance/testBU', ['automation'], ['testExisting_automation'])
+            );
+            // THEN
+            assert.equal(
+                messages.some((message) => message.includes(' - updated notifications')),
+                false,
+                'a failed notification update must not be logged as updated. Got: ' +
+                    JSON.stringify(messages)
             );
             return;
         });
@@ -625,7 +743,7 @@ describe('type: automation', function () {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                74,
+                75,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
@@ -669,7 +787,7 @@ describe('type: automation', function () {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                76,
+                77,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
@@ -713,7 +831,7 @@ describe('type: automation', function () {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                76,
+                77,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
@@ -757,7 +875,7 @@ describe('type: automation', function () {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                69,
+                70,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
@@ -801,7 +919,7 @@ describe('type: automation', function () {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                76,
+                77,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
@@ -845,7 +963,7 @@ describe('type: automation', function () {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                76,
+                77,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
