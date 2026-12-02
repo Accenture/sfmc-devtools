@@ -55,9 +55,10 @@ declare class DataExtensionField extends MetadataType {
      * helps retrieving fields for a single DE. Use when needing field data for one DE only.
      *
      * @param {string} customerKey external key of single DE
+     * @param {string[]} [additionalFields] Returns specified fields even if their retrieve definition is not set to true
      * @returns {Promise.<object>} Promise of items
      */
-    static retrieveFieldsForSingleDe(customerKey: string): Promise<object>;
+    static retrieveFieldsForSingleDe(customerKey: string, additionalFields?: string[]): Promise<object>;
     /**
      * determines if a dataExtension is shared (from parent BU) by checking its folder's ContentType in the parent BU folder cache
      *
@@ -70,17 +71,19 @@ declare class DataExtensionField extends MetadataType {
      * Use when the DE is shared (stored on parent BU) and its fields are not in the current BU's cache.
      *
      * @param {string} customerKey external key of single DE
+     * @param {string[]} [additionalFields] Returns specified fields even if their retrieve definition is not set to true
      * @returns {Promise.<object>} Promise of items
      */
-    static retrieveFieldsForSingleSharedDe(customerKey: string): Promise<object>;
+    static retrieveFieldsForSingleSharedDe(customerKey: string, additionalFields?: string[]): Promise<object>;
     /**
      * Routes field retrieval to the correct method depending on whether the DE is local or shared.
      * Use this instead of duplicating the isSharedDe() check at each call site.
      *
      * @param {string} customerKey external key of single DE
+     * @param {string[]} [additionalFields] Returns specified fields even if their retrieve definition is not set to true
      * @returns {Promise.<object>} Promise of items
      */
-    static retrieveFieldsForSingleDeAuto(customerKey: string): Promise<object>;
+    static retrieveFieldsForSingleDeAuto(customerKey: string, additionalFields?: string[]): Promise<object>;
     /**
      * Retrieves all records for caching
      *
