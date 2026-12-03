@@ -43,8 +43,8 @@ describe('type: mobilePush', () => {
             const retrieved = await testUtils.getActualJson('MTk6MTE0OjA', 'mobilePush');
             assert.equal(
                 retrieved.r__mobilePushApp_key,
-                'ZmRVQWZaUU5YVXFGdmJVYVI3b2JudzoxMTc6MA',
-                'mobilePushApp dependency should have resolved to r__mobilePushApp_key'
+                '7d00d57d-0d94-4a5d-85bd-b51a47ba1b9f',
+                'mobilePushApp dependency should have resolved to the id of the app in r__mobilePushApp_key'
             );
             assert.equal(
                 retrieved.r__mobilePushApp_name,
@@ -131,6 +131,82 @@ describe('type: mobilePush', () => {
                     `retrieve should persist ${id}`
                 );
             }
+        });
+
+        it('Should not write journey-owned mobilePush items to disk but keep them in the cache', async () => {
+            const fixturePath = 'test/resources/9999999/push/v1/message/get-response.json';
+            const fixture = await fs.readJson(fixturePath);
+            const journeyOwnedOne = {
+                ...fixture.items[0],
+                id: 'journeyPushOne',
+                name: 'Journey Push',
+                sendInitiator: MobilePush.definition.sendInitiatorMapping.journeyBuilder,
+            };
+            const journeyOwnedTwo = { ...journeyOwnedOne, id: 'journeyPushTwo' };
+            fixture.items = [...fixture.items, journeyOwnedOne, journeyOwnedTwo];
+            fixture.count = fixture.items.length;
+            await fs.writeJson(fixturePath, fixture);
+
+            const warnings = [];
+            const originalWarn = Util.logger.warn;
+            /**
+             * Captures retrieve warnings while preserving logger behavior.
+             *
+             * @param {unknown} message logger message
+             * @returns {import('winston').Logger} logger instance
+             */
+            Util.logger.warn = function (message) {
+                warnings.push(String(message));
+                return originalWarn.call(this, message);
+            };
+            try {
+                await handler.retrieve('testInstance/testBU', ['mobilePush']);
+            } finally {
+                Util.logger.warn = originalWarn;
+            }
+
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.isUndefined(
+                warnings.find((message) => message.includes('Journey Push')),
+                'journey-owned items must not trigger the duplicate-name warning'
+            );
+            assert.isTrue(
+                (await testUtils.getActualJson('MTk6MTE0OjA', 'mobilePush')).id === 'MTk6MTE0OjA',
+                'regular mobilePush should still be written'
+            );
+            assert.isFalse(
+                fs.existsSync(
+                    './retrieve/testInstance/testBU/mobilePush/journeyPushOne.mobilePush-meta.json'
+                ),
+                'journey-owned mobilePush must not be written to disk'
+            );
+            assert.sameMembers(
+                Object.keys(cache.getCache().mobilePush),
+                ['MTk6MTE0OjA', 'journeyPushOne', 'journeyPushTwo'],
+                'journey-owned items must stay resolvable in the cache'
+            );
+        });
+
+        it('Should not name-match journey-owned mobilePush items on deploy', () => {
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+            cache.setMetadata('mobilePush', {
+                original: { id: 'original', name: 'Shared Name', sendInitiator: 0 },
+                copy: { id: 'copy', name: 'Shared Name', sendInitiator: 3 },
+            });
+            assert.equal(MobilePush.getCacheMatchedByName({ name: 'Shared Name' }).id, 'original');
+            cache.setMetadata('mobilePush', {
+                copy: { id: 'copy', name: 'Shared Name', sendInitiator: 3 },
+            });
+            assert.notExists(MobilePush.getCacheMatchedByName({ name: 'Shared Name' }));
+        });
+
+        it('Should skip deploying journey-owned mobilePush items', async () => {
+            const result = await MobilePush.preDeployTasks({
+                id: 'journeyPushOne',
+                name: 'Journey Push',
+                c__sendInitiator: 'journeyBuilder',
+            });
+            assert.isNull(result, 'journey-owned mobilePush should be skipped on deploy');
         });
 
         it('Should warn for duplicate mobilePush names during changelog-only retrieve without writing files', async () => {
@@ -317,6 +393,27 @@ describe('type: mobilePush', () => {
                 testUtils.getAPIHistoryLength(),
                 4,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should still resolve a mobilePushApp referenced by its legacy key (written before key==id)', async () => {
+            // GIVEN a file that references "Test Push App One" by the encoded key only
+            const deployPath =
+                './deploy/testInstance/testBU/mobilePush/MTk6MTE0OjA.mobilePush-meta.json';
+            const item = await fs.readJson(deployPath);
+            item.r__mobilePushApp_key = 'ZmRVQWZaUU5YVXFGdmJVYVI3b2JudzoxMTc6MA';
+            delete item.r__mobilePushApp_name;
+            await fs.writeJson(deployPath, item);
+            // WHEN
+            await handler.deploy('testInstance/testBU', ['mobilePush'], ['MTk6MTE0OjA']);
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            const updateCallout = testUtils.getRestCallout('put', '/push/v1/message/MTk6MTE0OjA');
+            assert.equal(
+                updateCallout?.application?.id,
+                '7d00d57d-0d94-4a5d-85bd-b51a47ba1b9f',
+                'the legacy key should have been resolved to the mobilePushApp with that id'
             );
             return;
         });

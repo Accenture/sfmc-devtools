@@ -14,6 +14,10 @@ const journeyTestAccess =
     /** @type {{_preDeployTasks_activities(metadata: ReturnType<JSON['parse']>): Promise.<void>}} */ (
         /** @type {unknown} */ (Journey)
     );
+const mobileIdAccess =
+    /** @type {{_findMobileMessageIdInCache(id: string): string | undefined, _resolveMobileMessageId(id: string): Promise.<string>}} */ (
+        /** @type {unknown} */ (Journey)
+    );
 import * as testUtils from './utils.js';
 chai.use(chaiFiles);
 
@@ -193,6 +197,52 @@ describe('type: journey', function () {
             return;
         });
 
+        for (const { field, triggeredSendReference } of [
+            { field: 'ObjectID', triggeredSendReference: { id: 'missingId', key: 'missingKey' } },
+            { field: 'CustomerKey', triggeredSendReference: { key: 'missingKey' } },
+        ]) {
+            it(`Should still save a journey if the nested triggeredSend of an EMAILV2 activity cannot be found by ${field}`, async () => {
+                const fixturePath =
+                    'test/resources/9999999/interaction/v1/interactions/key_testExisting_journey_Multistep/get-response.json';
+                const fixture = await fs.readJson(fixturePath);
+                const fixtureArguments = fixture.activities.find(
+                    (activity) => activity.type === 'EMAILV2'
+                ).configurationArguments;
+                delete fixtureArguments.triggeredSendId;
+                delete fixtureArguments.triggeredSendKey;
+                delete fixtureArguments.triggeredSend.id;
+                delete fixtureArguments.triggeredSend.key;
+                Object.assign(fixtureArguments.triggeredSend, triggeredSendReference);
+                await fs.writeJson(fixturePath, fixture);
+                const { messages: warnings } = await testUtils.runCapturing('warn', () =>
+                    handler.retrieve(
+                        'testInstance/testBU',
+                        ['journey'],
+                        ['testExisting_journey_Multistep']
+                    )
+                );
+
+                assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+                const triggeredSend = (
+                    await testUtils.getActualJson('testExisting_journey_Multistep', 'journey')
+                ).activities.find((activity) => activity.type === 'EMAILV2').configurationArguments
+                    .triggeredSend;
+                assert.deepInclude(triggeredSend, triggeredSendReference);
+                assert.notProperty(triggeredSend, 'r__triggeredSend_key');
+                const missingValue = triggeredSendReference.id ?? triggeredSendReference.key;
+                assert.isDefined(
+                    warnings.find(
+                        (message) =>
+                            message.includes('activity-key=EMAILV2-1') &&
+                            message.includes(
+                                `Dependent triggeredSend with ${field}='${missingValue}' was not found on your BU`
+                            )
+                    ),
+                    'the missing triggeredSend should have been logged as a warning'
+                );
+            });
+        }
+
         it('Should retrieve the testExisting_journey_Push journey resolving its mobilePush & mobilePushApp dependencies with key', async () => {
             // WHEN
             await handler.retrieve(
@@ -234,8 +284,8 @@ describe('type: journey', function () {
             );
             assert.equal(
                 pushActivity.configurationArguments.r__mobilePushApp_key,
-                'YjhMeTFBUWgtRUNIUHNNN3hYbm5SQToxMTc6MA',
-                'mobilePushApp dependency should have resolved to r__mobilePushApp_key'
+                'd4f2c26f-2104-40f8-873e-c33bc579e744',
+                'mobilePushApp dependency should have resolved to the id of the app in r__mobilePushApp_key'
             );
             // cross-BU coverage: retrieve must write BOTH the id-based _key AND the portable _name
             // ref for every resolved mobile dependency
@@ -273,6 +323,207 @@ describe('type: journey', function () {
             assert.equal(smsArguments.r__mobileMessage_key, 'NTIzOjc4OjA');
             assert.equal(smsArguments.r__mobileMessage_name, 'testExisting_mobileMessage');
             assert.notProperty(smsArguments, 'messageId');
+        });
+
+        it('Should retrieve a published SMSSYNC journey whose messageId uses entity code 625 without a not-found warning', async () => {
+            const fixturePath =
+                'test/resources/9999999/interaction/v1/interactions/key_smsParityJourney/get-response.json';
+            const fixture = await fs.readJson(fixturePath);
+            // NTIzOjYyNTow = 523:625:0 while the mobileMessage API returns NTIzOjc4OjA = 523:78:0
+            for (const activity of fixture.activities) {
+                if (activity.type === 'SMSSYNC') {
+                    activity.configurationArguments.messageId = 'NTIzOjYyNTow';
+                }
+            }
+            await fs.writeJson(fixturePath, fixture);
+            const warnings = [];
+            const originalWarn = Util.logger.warn;
+            /**
+             * Captures retrieve warnings while preserving logger behavior.
+             *
+             * @param {unknown} message logger message
+             * @returns {import('winston').Logger} logger instance
+             */
+            Util.logger.warn = function (message) {
+                warnings.push(String(message));
+                return originalWarn.call(this, message);
+            };
+            try {
+                await handler.retrieve('testInstance/testBU', ['journey'], ['smsParityJourney']);
+            } finally {
+                Util.logger.warn = originalWarn;
+            }
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.isUndefined(
+                warnings.find((message) => message.includes('was not found on your BU')),
+                'the 625-form id must resolve to the cached mobileMessage'
+            );
+            const smsArguments = (
+                await testUtils.getActualJson('smsParityJourney', 'journey')
+            ).activities.find((activity) => activity.type === 'SMSSYNC').configurationArguments;
+            assert.equal(
+                smsArguments.r__mobileMessage_key,
+                'NTIzOjYyNTow',
+                'the key stays as the journey stores it'
+            );
+            assert.equal(smsArguments.r__mobileMessage_name, 'testExisting_mobileMessage');
+        });
+
+        it('Should match a published journey messageId (entity code 625) to the cached mobileMessage (entity code 78) by its numeric prefix', async () => {
+            const journeyAccess = mobileIdAccess;
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+            // NDQ6NjI1OjA = 44:625:0 (as stored by a published journey), NDQ6Nzg6MA = 44:78:0 (as returned by the mobileMessage API)
+            cache.setMetadata('mobileMessage', {
+                NDQ6Nzg6MA: { id: 'NDQ6Nzg6MA', name: 'Journey SMS', sendMethod: 'INTERACTION' },
+                NDU6Nzg6MA: { id: 'NDU6Nzg6MA', name: 'Journey SMS', sendMethod: 'INTERACTION' },
+            });
+            assert.equal(
+                journeyAccess._findMobileMessageIdInCache('NDQ6NjI1OjA'),
+                'NDQ6Nzg6MA',
+                'entity code must be ignored'
+            );
+            assert.equal(
+                await journeyAccess._resolveMobileMessageId('NDU6NjI1OjA'),
+                'NDU6Nzg6MA',
+                'resolution must not need an API call when the cache knows the item'
+            );
+            assert.equal(
+                journeyAccess._findMobileMessageIdInCache('NDQ6Nzg6MA'),
+                'NDQ6Nzg6MA',
+                'exact id must still match'
+            );
+            assert.isUndefined(
+                journeyAccess._findMobileMessageIdInCache('NDY6NjI1OjA'),
+                'unknown number must not match'
+            );
+        });
+
+        it('Should strip the redundant mobilePushApp fields on retrieve and restore them on deploy', async () => {
+            const stripAccess = /** @type {{_stripMobilePushAppFromStore(a: object): void}} */ (
+                /** @type {unknown} */ (Journey)
+            );
+            const activity = {
+                metaData: {
+                    store: {
+                        messageConfiguration: {
+                            payload: { application: { id: 'appGuid', name: 'App' } },
+                            application: {
+                                id: 'appGuid',
+                                name: 'App',
+                                value: 'App',
+                                title: 'App',
+                                disabled: false,
+                                expired: false,
+                            },
+                        },
+                    },
+                },
+            };
+            stripAccess._stripMobilePushAppFromStore(activity);
+            assert.deepEqual(/** @type {object} */ (activity.metaData.store.messageConfiguration), {
+                application: { disabled: false, expired: false },
+            });
+
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+            cache.setMetadata('journey', {});
+            cache.setMetadata('mobilePushApp', {
+                appKey: { id: 'targetGuid', key: 'appKey', name: 'Target App' },
+            });
+            cache.setMetadata('mobileCode', {
+                123: { id: 'codeId', code: '123', countryCode: 'NL' },
+            });
+            const smsActivity = {
+                key: 'SMSSYNC-1',
+                type: 'SMSSYNC',
+                configurationArguments: { r__mobileCode_key: '123' },
+            };
+            const pushActivity = {
+                key: 'PUSH-1',
+                type: 'PUSHNOTIFICATIONACTIVITY',
+                ...activity,
+                configurationArguments: {
+                    r__mobilePushApp_key: 'appKey',
+                    r__mobilePushApp_name: 'Target App',
+                },
+            };
+            await journeyTestAccess._preDeployTasks_activities({
+                key: 'newJourney',
+                activities: [smsActivity, pushActivity],
+            });
+            assert.deepEqual(
+                /** @type {ReturnType<JSON['parse']>} */ (smsActivity).metaData.store
+                    .messageConfiguration.selectedCode,
+                { countryCode: 'NL', id: 'codeId', code: '123' }
+            );
+            assert.deepEqual(pushActivity.metaData.store.messageConfiguration, {
+                payload: { application: { id: 'targetGuid', name: 'Target App' } },
+                application: {
+                    id: 'targetGuid',
+                    name: 'Target App',
+                    value: 'Target App',
+                    title: 'Target App',
+                    disabled: false,
+                    expired: false,
+                },
+            });
+        });
+
+        it('Should still resolve a mobilePushApp referenced by its legacy key (written before key==id) on deploy', async () => {
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+            cache.setMetadata('journey', {});
+            cache.setMetadata('mobilePushApp', {
+                'd4f2c26f-2104-40f8-873e-c33bc579e744': {
+                    id: 'd4f2c26f-2104-40f8-873e-c33bc579e744',
+                    key: 'YjhMeTFBUWgtRUNIUHNNN3hYbm5SQToxMTc6MA',
+                    name: 'Test Push App Two',
+                },
+            });
+            const configurationArguments = {
+                r__mobilePushApp_key: 'YjhMeTFBUWgtRUNIUHNNN3hYbm5SQToxMTc6MA',
+            };
+            await journeyTestAccess._preDeployTasks_activities({
+                key: 'newJourney',
+                activities: [
+                    { key: 'PUSH-1', type: 'PUSHNOTIFICATIONACTIVITY', configurationArguments },
+                ],
+            });
+            assert.deepEqual(
+                /** @type {ReturnType<JSON['parse']>} */ (configurationArguments).application,
+                { id: 'd4f2c26f-2104-40f8-873e-c33bc579e744', name: 'Test Push App Two' },
+                'the legacy key should have been resolved to the mobilePushApp with that id'
+            );
+        });
+
+        it('Should ignore journey-owned copies when resolving mobile references by name', async () => {
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+            cache.setMetadata('journey', { existingJourney: { key: 'existingJourney' } });
+            cache.setMetadata('mobileMessage', {
+                original: { id: 'original', name: 'Shared Name' },
+                copy: { id: 'copy', name: 'Shared Name', sendMethod: 'INTERACTION' },
+            });
+            const configurationArguments = {
+                r__mobileMessage_key: 'otherBuKey',
+                r__mobileMessage_name: 'Shared Name',
+            };
+            await journeyTestAccess._preDeployTasks_activities({
+                key: 'existingJourney',
+                activities: [{ key: 'SMSSYNC-1', type: 'SMSSYNC', configurationArguments }],
+            });
+            assert.equal(
+                /** @type {ReturnType<JSON['parse']>} */ (configurationArguments).messageId,
+                'original'
+            );
+        });
+
+        it('Should not guess a mobileMessage when the numeric prefix is ambiguous', () => {
+            const journeyAccess = mobileIdAccess;
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+            // NDQ6Nzg6MA = 44:78:0 and NDQ6NjI1OjA = 44:625:0 are both cached
+            cache.setMetadata('mobileMessage', {
+                NDQ6Nzg6MA: { id: 'NDQ6Nzg6MA', name: 'A' },
+                NDQ6NjI1OjA: { id: 'NDQ6NjI1OjA', name: 'B' },
+            });
+            assert.isUndefined(journeyAccess._findMobileMessageIdInCache('NDQ6NzAwOjA'));
         });
 
         it('Should retrieve a journey containing an UPDATECONTACTDATA activity with key', async () => {
@@ -737,8 +988,8 @@ describe('type: journey', function () {
             );
             assert.property(configurationArguments, 'r__mobilePush_key');
             assert.property(configurationArguments, 'r__mobilePush_name');
-            assert.property(configurationArguments, 'r__mobilePushApp_key');
-            assert.property(configurationArguments, 'r__mobilePushApp_name');
+            assert.notProperty(configurationArguments, 'r__mobilePushApp_key');
+            assert.notProperty(configurationArguments, 'r__mobilePushApp_name');
             assert.notProperty(configurationArguments, 'r__mobileMessage_key');
             assert.notProperty(configurationArguments, 'r__mobileMessage_name');
         });
@@ -763,12 +1014,392 @@ describe('type: journey', function () {
             assert.notProperty(configurationArguments, 'r__mobileMessage_name');
         });
 
+        it('Should drop unresolvable mobile references and journey-owned items from a journey that is being created', async () => {
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+            cache.setMetadata('journey', {});
+            cache.setMetadata('mobileMessage', {
+                NDQ6Nzg6MA: { id: 'NDQ6Nzg6MA', name: 'Journey SMS', sendMethod: 'INTERACTION' },
+            });
+            cache.setMetadata('mobilePush', {
+                journeyPush: {
+                    id: 'journeyPush',
+                    name: 'Journey Push',
+                    sendInitiator: 3,
+                },
+            });
+            cache.setMetadata('asset', { someAsset: { id: 1, customerKey: 'someAsset' } });
+            const activities = [
+                {
+                    key: 'SMSSYNC-1',
+                    type: 'SMSSYNC',
+                    configurationArguments: {
+                        r__mobileMessage_key: 'NDQ6Nzg6MA',
+                        r__mobileMessage_name: 'Journey SMS',
+                        r__asset_key: 'someAsset',
+                    },
+                },
+                {
+                    key: 'SMSSYNC-2',
+                    type: 'SMSSYNC',
+                    configurationArguments: {
+                        r__mobileMessage_key: 'missingMessageKey',
+                        r__mobileMessage_name: 'Missing SMS',
+                    },
+                },
+                {
+                    key: 'PUSH-1',
+                    type: 'PUSHNOTIFICATIONACTIVITY',
+                    configurationArguments: {
+                        r__mobilePush_key: 'journeyPush',
+                        r__mobilePush_name: 'Journey Push',
+                    },
+                },
+            ];
+            await journeyTestAccess._preDeployTasks_activities({
+                key: 'newJourney',
+                name: 'New Journey',
+                activities,
+            });
+            for (const activity of activities) {
+                const args = activity.configurationArguments;
+                assert.notProperty(args, 'messageId');
+                assert.notProperty(args, 'pushMessageId');
+                assert.notProperty(args, 'r__mobileMessage_key');
+                assert.notProperty(args, 'r__mobilePush_key');
+                assert.notProperty(args, 'r__mobilePush_name');
+            }
+        });
+
+        const publishCreatedTypes = [
+            {
+                activityType: 'PUSHNOTIFICATIONACTIVITY',
+                type: 'mobilePush',
+                idField: 'pushMessageId',
+                owned: { sendInitiator: 3 },
+            },
+            {
+                activityType: 'SMSSYNC',
+                type: 'mobileMessage',
+                idField: 'messageId',
+                owned: { sendMethod: 'INTERACTION' },
+            },
+        ];
+        // NDQ6NjI1OjA = 44:625:0 (as stored in journeys), NDQ6Nzg6MA = 44:78:0 (as returned by the mobileMessage API)
+        const sourceId = 'NDQ6NjI1OjA';
+        for (const { activityType, type, idField, owned } of publishCreatedTypes) {
+            /** @type {[string, {id: string, name: string}[], boolean][]} */
+            const referenceScenarios = [
+                ['no match', [], false],
+                [
+                    'only a journey-owned item',
+                    [{ id: sourceId, name: 'Shared Name', ...owned }],
+                    false,
+                ],
+                [
+                    'one standalone item with the same name',
+                    [{ id: 'standalone', name: 'Shared Name' }],
+                    false,
+                ],
+                [
+                    'an unrelated item with the same id',
+                    [
+                        {
+                            id: type === 'mobileMessage' ? 'NDQ6Nzg6MA' : sourceId,
+                            name: 'Unrelated',
+                        },
+                    ],
+                    false,
+                ],
+                ['a leftover raw id', [], true],
+            ];
+            for (const [title, cachedItems, hasRawId] of referenceScenarios) {
+                for (const journeyExists of [false, true]) {
+                    it(`Should not send a ${type} reference for an activity with an asset (${journeyExists ? 'existing' : 'new'} journey, ${title})`, async () => {
+                        cache.initCache({ mid: 9999999, eid: 1111111 });
+                        cache.setMetadata(
+                            'journey',
+                            journeyExists ? { myJourney: { key: 'myJourney' } } : {}
+                        );
+                        cache.setMetadata(
+                            type,
+                            Object.fromEntries(cachedItems.map((item) => [item.id, item]))
+                        );
+                        cache.setMetadata('asset', {
+                            someAsset: { id: 1, customerKey: 'someAsset' },
+                        });
+                        const configurationArguments = {
+                            r__asset_key: 'someAsset',
+                            ...(hasRawId
+                                ? { [idField]: sourceId }
+                                : {
+                                      [`r__${type}_key`]: sourceId,
+                                      [`r__${type}_name`]: 'Shared Name',
+                                  }),
+                        };
+                        await journeyTestAccess._preDeployTasks_activities({
+                            key: 'myJourney',
+                            name: 'My Journey',
+                            activities: [
+                                { key: 'ACTIVITY-1', type: activityType, configurationArguments },
+                            ],
+                        });
+                        assert.deepEqual(
+                            /** @type {ReturnType<JSON['parse']>} */ (configurationArguments),
+                            {
+                                assetId: 1,
+                                applicationExtensionId: '00000000-0000-0000-0000-000000000000',
+                            }
+                        );
+                    });
+                }
+            }
+        }
+
+        for (const activityType of ['PUSHINBOXACTIVITY', 'INAPPSYNCACTIVITY']) {
+            it(`Should still resolve the mobilePush reference of ${activityType} with an asset`, async () => {
+                cache.initCache({ mid: 9999999, eid: 1111111 });
+                cache.setMetadata('mobilePush', { somePush: { id: 'somePush', name: 'Push' } });
+                cache.setMetadata('asset', { someAsset: { id: 1, customerKey: 'someAsset' } });
+                const configurationArguments = {
+                    r__asset_key: 'someAsset',
+                    r__mobilePush_key: 'somePush',
+                };
+                await journeyTestAccess._preDeployTasks_activities({
+                    activities: [{ type: activityType, configurationArguments }],
+                });
+                assert.equal(
+                    /** @type {ReturnType<JSON['parse']>} */ (configurationArguments).pushMessageId,
+                    'somePush'
+                );
+            });
+        }
+
+        for (const [title, journeyKey, status, method, url] of [
+            [
+                'create a new journey',
+                'testNew_journey_mobile',
+                null,
+                'post',
+                '/interaction/v1/interactions/',
+            ],
+            [
+                'update the draft of an existing journey',
+                'testExisting_journey_updatecontact',
+                'Draft',
+                'put',
+                '/interaction/v1/interactions/key:testExisting_journey_updatecontact',
+            ],
+            [
+                'create a new version of a published journey',
+                'testExisting_journey_updatecontact',
+                'Published',
+                'post',
+                '/interaction/v1/interactions/',
+            ],
+        ]) {
+            it(`Should ${title} without the references of its push and SMS activities with an asset`, async () => {
+                const journey = await fs.readJson(
+                    'test/resources/9999999/journey/scenario-update-present-source.json'
+                );
+                const pushActivity = journey.activities[0];
+                journey.key = journeyKey;
+                journey.name = journeyKey;
+                pushActivity.configurationArguments = {
+                    r__mobilePush_key: 'sourceOnlyPushId',
+                    r__mobilePush_name: 'Not On This BU',
+                    r__mobilePushApp_key: 'sourceOnlyAppKey',
+                    r__mobilePushApp_name: 'Test Push App One',
+                    r__asset_key: 'testExisting_mobilePush_asset_DEV',
+                };
+                journey.activities.push({
+                    ...pushActivity,
+                    key: 'SMSSYNC-1',
+                    name: 'Scenario SMS',
+                    type: 'SMSSYNC',
+                    configurationArguments: {
+                        r__mobileMessage_key: 'sourceOnlyMessageId',
+                        r__mobileMessage_name: 'Not On This BU',
+                        r__asset_key: 'testExisting_mobilePush_asset_DEV',
+                    },
+                });
+                await fs.outputJson(
+                    `deploy/testInstance/testBU/journey/${journeyKey}.journey-meta.json`,
+                    journey
+                );
+
+                const originalRetrieveForCache = Journey.retrieveForCache;
+                /**
+                 * Sets the status of the existing journey without changing the shared fixture.
+                 *
+                 * @param {Parameters<typeof originalRetrieveForCache>} args original arguments
+                 * @returns {ReturnType<typeof originalRetrieveForCache>} journeys
+                 */
+                Journey.retrieveForCache = async function (...args) {
+                    const result = await originalRetrieveForCache.apply(this, args);
+                    if (status) {
+                        result.metadata[journeyKey].status = status;
+                    }
+                    return result;
+                };
+                try {
+                    await handler.deploy('testInstance/testBU', { journey: [journeyKey] });
+                } finally {
+                    Journey.retrieveForCache = originalRetrieveForCache;
+                }
+
+                const history = testUtils.getAPIHistory();
+                const writes = ['post', 'put'].flatMap((httpMethod) =>
+                    (history[httpMethod] || [])
+                        .filter((request) => request.url.startsWith('/interaction/v1/interactions'))
+                        .map((request) => ({ httpMethod, url: request.url, data: request.data }))
+                );
+                assert.deepEqual(
+                    writes.map((request) => [request.httpMethod, request.url]),
+                    [[method, url]],
+                    'exactly one journey request expected'
+                );
+                const [pushArguments, smsArguments] = JSON.parse(writes[0].data).activities.map(
+                    (activity) => activity.configurationArguments
+                );
+                assert.hasAllKeys(pushArguments, [
+                    'application',
+                    'applicationExtensionId',
+                    'assetId',
+                ]);
+                assert.equal(
+                    pushArguments.application.id,
+                    '7d00d57d-0d94-4a5d-85bd-b51a47ba1b9f',
+                    'the app should still be found by its name'
+                );
+                assert.hasAllKeys(smsArguments, ['applicationExtensionId', 'assetId']);
+            });
+        }
+
+        it('Should not send r__dataExtension_key of an UPDATECONTACTDATA activity without a resolved field', async () => {
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+            cache.setMetadata('dataExtension', {
+                someDe: { ObjectID: 'someDeId', CustomerKey: 'someDe' },
+            });
+            const contactField = { r__dataExtension_key: 'someDe', field: 'someFieldId' };
+            await journeyTestAccess._preDeployTasks_activities({
+                activities: [
+                    {
+                        type: 'UPDATECONTACTDATA',
+                        arguments: { activityData: { updateContactFields: [contactField] } },
+                    },
+                ],
+            });
+            assert.deepEqual(/** @type {ReturnType<JSON['parse']>} */ (contactField), {
+                dataExtensionId: 'someDeId',
+                field: 'someFieldId',
+            });
+        });
+
+        it('Should define all r__ fields as neither createable nor updateable', () => {
+            const fields = Journey.definition.fields;
+            const referenceFields = Object.keys(fields).filter((field) => field.includes('r__'));
+            assert.isNotEmpty(referenceFields);
+            for (const field of referenceFields) {
+                assert.isFalse(fields[field].isCreateable, `${field} must not be createable`);
+                assert.isFalse(fields[field].isUpdateable, `${field} must not be updateable`);
+            }
+        });
+
+        for (const method of ['removeNotCreateableFields', 'removeNotUpdateableFields']) {
+            it(`Should remove r__ fields before the request via ${method} but keep them in templates`, () => {
+                const configurationArguments = {
+                    r__asset_name_readOnly: 'assetName',
+                    r__mobileCode_key: 'code',
+                    r__mobileKeyword_key: { current: 'code.KEYWORD', next: 'code.NEXT' },
+                    r__mobileMessage_key: 'messageKey',
+                    r__mobileMessage_name: 'messageName',
+                    r__mobilePush_key: 'pushKey',
+                    r__mobilePush_name: 'pushName',
+                    r__mobilePushApp_key: 'appKey',
+                    r__mobilePushApp_name: 'appName',
+                };
+                const metadata = {
+                    activities: [
+                        { type: 'PUSHNOTIFICATIONACTIVITY', configurationArguments },
+                        {
+                            type: 'SMSSYNC',
+                            configurationArguments: { r__asset_key: 'assetKey', assetId: 1 },
+                        },
+                        {
+                            type: 'EMAILV2',
+                            configurationArguments: {
+                                triggeredSend: { r__email_name: 'emailName', emailId: 2 },
+                            },
+                        },
+                    ],
+                    triggers: [{ metaData: { r__dataExtension_key: 'deKey' } }],
+                };
+                const template = structuredClone(metadata);
+                Journey.keepTemplateFields(/** @type {ReturnType<JSON['parse']>} */ (template));
+                assert.deepEqual(template, metadata, 'templates should keep the references');
+
+                Journey[method](metadata);
+                assert.deepEqual(/** @type {ReturnType<JSON['parse']>} */ (metadata), {
+                    activities: [
+                        { type: 'PUSHNOTIFICATIONACTIVITY', configurationArguments: {} },
+                        { type: 'SMSSYNC', configurationArguments: { assetId: 1 } },
+                        {
+                            type: 'EMAILV2',
+                            configurationArguments: { triggeredSend: { emailId: 2 } },
+                        },
+                    ],
+                    triggers: [{ metaData: {} }],
+                });
+            });
+        }
+
+        it('Should keep the messageId of a journey-owned mobileMessage when the SMS activity has no asset', async () => {
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+            cache.setMetadata('journey', {});
+            cache.setMetadata('mobileMessage', {
+                NDQ6Nzg6MA: { id: 'NDQ6Nzg6MA', name: 'Journey SMS', sendMethod: 'INTERACTION' },
+            });
+            const configurationArguments = {
+                r__mobileMessage_key: 'NDQ6Nzg6MA',
+                r__mobileMessage_name: 'Journey SMS',
+            };
+            await journeyTestAccess._preDeployTasks_activities({
+                key: 'newJourney',
+                name: 'New Journey',
+                activities: [{ key: 'SMSSYNC-1', type: 'SMSSYNC', configurationArguments }],
+            });
+            assert.equal(configurationArguments.messageId, 'NDQ6Nzg6MA');
+            assert.notProperty(configurationArguments, 'r__mobileMessage_key');
+            assert.notProperty(configurationArguments, 'r__mobileMessage_name');
+        });
+
+        it('Should resolve a journey-stored mobileMessage key (entity code 625) to the cached mobileMessage when updating an existing journey', async () => {
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+            cache.setMetadata('journey', { existingJourney: { key: 'existingJourney' } });
+            // NDQ6NjI1OjA = 44:625:0 (journey), NDQ6Nzg6MA = 44:78:0 (mobileMessage API)
+            cache.setMetadata('mobileMessage', {
+                NDQ6Nzg6MA: { id: 'NDQ6Nzg6MA', name: 'Journey SMS', sendMethod: 'INTERACTION' },
+            });
+            const configurationArguments = {
+                r__mobileMessage_key: 'NDQ6NjI1OjA',
+                r__mobileMessage_name: 'Journey SMS',
+            };
+            await journeyTestAccess._preDeployTasks_activities({
+                key: 'existingJourney',
+                activities: [{ key: 'SMSSYNC-1', type: 'SMSSYNC', configurationArguments }],
+            });
+            assert.equal(configurationArguments.messageId, 'NDQ6Nzg6MA');
+        });
+
         it('Should block Journey writes when an SMSSYNC mobileMessage is missing', async () => {
             cache.initCache({ mid: 9999999, eid: 1111111 });
+            // the journey already exists on the target, hence the reference must not silently disappear
+            cache.setMetadata('journey', { existingJourney: { key: 'existingJourney' } });
             cache.setMetadata('mobileMessage', {});
             let missingError;
             try {
                 await journeyTestAccess._preDeployTasks_activities({
+                    key: 'existingJourney',
                     activities: [
                         {
                             type: 'SMSSYNC',
@@ -999,14 +1630,6 @@ describe('type: journey', function () {
 
         for (const scenario of [
             {
-                kind: 'missing',
-                journeyKey: 'sms_parity_create',
-                messageName: 'Missing SMS',
-                candidateIds: [],
-                title: 'Should block combined deploy when the mobileMessage reference is missing',
-            },
-            {
-                kind: 'ambiguous',
                 journeyKey: 'sms_parity_create',
                 messageName: 'Duplicate SMS',
                 candidateIds: ['duplicateMessageOne', 'duplicateMessageTwo'],
@@ -1027,18 +1650,16 @@ describe('type: journey', function () {
                     `deploy/testInstance/testBU/journey/${scenario.journeyKey}.journey-meta.json`,
                     journey
                 );
-                if (scenario.kind === 'ambiguous') {
-                    const fixturePath =
-                        'test/resources/9999999/legacy/v1/beta/mobile/message/get-response.json';
-                    const fixture = await fs.readJson(fixturePath);
-                    fixture.entry = scenario.candidateIds.map((id) => ({
-                        ...fixture.entry[0],
-                        id,
-                        name: scenario.messageName,
-                    }));
-                    fixture.totalResults = fixture.entry.length;
-                    await fs.writeJson(fixturePath, fixture);
-                }
+                const fixturePath =
+                    'test/resources/9999999/legacy/v1/beta/mobile/message/get-response.json';
+                const fixture = await fs.readJson(fixturePath);
+                fixture.entry = scenario.candidateIds.map((id) => ({
+                    ...fixture.entry[0],
+                    id,
+                    name: scenario.messageName,
+                }));
+                fixture.totalResults = fixture.entry.length;
+                await fs.writeJson(fixturePath, fixture);
 
                 const errors = [];
                 const originalErrorStack = Util.logger.errorStack;
@@ -1062,17 +1683,10 @@ describe('type: journey', function () {
                 }
 
                 const emittedError = errors.join('\n');
-                if (scenario.kind === 'missing') {
-                    assert.include(
-                        emittedError,
-                        "mobileMessage 'Missing SMS' not found on target BU — must be deployed first"
-                    );
-                } else {
-                    assert.include(emittedError, scenario.messageName);
-                    assert.include(emittedError, scenario.candidateIds[0]);
-                    assert.include(emittedError, scenario.candidateIds[1]);
-                    assert.include(emittedError, 'clean up the duplicates first');
-                }
+                assert.include(emittedError, scenario.messageName);
+                assert.include(emittedError, scenario.candidateIds[0]);
+                assert.include(emittedError, scenario.candidateIds[1]);
+                assert.include(emittedError, 'clean up the duplicates first');
                 const history = testUtils.getAPIHistory();
                 assert.lengthOf(
                     (history.post || []).filter(
@@ -1269,6 +1883,12 @@ describe('type: journey', function () {
                         (activity) => activity.type === 'PUSHNOTIFICATIONACTIVITY'
                     );
                     assert.equal(pushActivity.configurationArguments.pushMessageId, 'MTk6MTE0OjA');
+                    assert.isEmpty(
+                        Object.keys(pushActivity.configurationArguments).filter((field) =>
+                            field.startsWith('r__')
+                        ),
+                        'r__ fields must not be sent'
+                    );
                     assert.equal(
                         pushActivity.configurationArguments.application.id,
                         '7d00d57d-0d94-4a5d-85bd-b51a47ba1b9f',
@@ -1365,6 +1985,131 @@ describe('type: journey', function () {
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
+        });
+
+        it('Should only keep mobile references of activities without an asset in the template and in the build', async () => {
+            await handler.retrieve(
+                'testInstance/testBU',
+                ['journey'],
+                ['testExisting_journey_Push']
+            );
+            const journeyPath =
+                'retrieve/testInstance/testBU/journey/testExisting_journey_Push.journey-meta.json';
+            const journey = await fs.readJson(journeyPath);
+            const pushActivity = journey.activities.find(
+                (activity) => activity.type === 'PUSHNOTIFICATIONACTIVITY'
+            );
+            const pushArguments = pushActivity.configurationArguments;
+            assert.containsAllKeys(pushArguments, ['r__asset_key', 'r__mobilePush_key']);
+            const pushArgumentsWithoutAsset = { ...pushArguments };
+            delete pushArgumentsWithoutAsset.r__asset_key;
+            const smsArguments = {
+                messageId: 'rawId',
+                r__mobileMessage_key: 'smsKey',
+                r__mobileMessage_name: 'smsName',
+            };
+            journey.activities = [
+                {
+                    ...pushActivity,
+                    configurationArguments: { ...pushArguments, pushMessageId: 'rawId' },
+                },
+                { ...pushActivity, configurationArguments: pushArgumentsWithoutAsset },
+                {
+                    ...pushActivity,
+                    type: 'SMSSYNC',
+                    configurationArguments: { ...smsArguments, r__asset_key: 'smsAsset' },
+                },
+                { ...pushActivity, type: 'SMSSYNC', configurationArguments: smsArguments },
+            ];
+            await fs.writeJson(journeyPath, journey);
+
+            const templated = await handler.buildTemplate(
+                'testInstance/testBU',
+                'journey',
+                ['testExisting_journey_Push'],
+                ['testSourceMarket']
+            );
+            assert.lengthOf(templated.journey, 1, 'one journey template expected');
+            await handler.buildDefinition(
+                'testInstance/testBU',
+                'journey',
+                ['testExisting_journey_Push'],
+                ['testTargetMarket']
+            );
+            assert.equal(process.exitCode, 0, 'build should not have thrown an error');
+
+            for (const built of [
+                await testUtils.getActualTemplateJson('testExisting_journey_Push', 'journey'),
+                await testUtils.getActualDeployJson('testTemplated_journey_Push', 'journey'),
+            ]) {
+                const [pushWithAsset, pushWithoutAsset, smsWithAsset, smsWithoutAsset] =
+                    /** @type {ReturnType<JSON['parse']>} */ (built).activities.map(
+                        (activity) => activity.configurationArguments
+                    );
+                assert.containsAllKeys(pushWithAsset, [
+                    'r__asset_key',
+                    'r__mobilePushApp_key',
+                    'r__mobilePushApp_name',
+                ]);
+                assert.doesNotHaveAnyKeys(pushWithAsset, [
+                    'r__mobilePush_key',
+                    'r__mobilePush_name',
+                    'pushMessageId',
+                ]);
+                assert.containsAllKeys(pushWithoutAsset, [
+                    'r__mobilePush_key',
+                    'r__mobilePush_name',
+                ]);
+                assert.hasAllKeys(smsWithAsset, ['r__asset_key']);
+                assert.deepEqual(smsWithoutAsset, smsArguments);
+            }
+        });
+
+        it('Should only follow mobile references of activities without an asset with --dependencies', () => {
+            const journey = {
+                activities: [
+                    {
+                        type: 'PUSHNOTIFICATIONACTIVITY',
+                        configurationArguments: {
+                            r__asset_key: 'someAsset',
+                            r__mobilePush_key: 'pushWithAsset',
+                            r__mobilePushApp_key: 'someApp',
+                        },
+                    },
+                    {
+                        type: 'PUSHNOTIFICATIONACTIVITY',
+                        configurationArguments: { r__mobilePush_key: 'pushWithoutAsset' },
+                    },
+                    {
+                        type: 'SMSSYNC',
+                        configurationArguments: {
+                            r__asset_key: 'someAsset',
+                            r__mobileMessage_key: 'smsWithAsset',
+                        },
+                    },
+                    {
+                        type: 'SMSSYNC',
+                        configurationArguments: { r__mobileMessage_key: 'smsWithoutAsset' },
+                    },
+                    { type: 'WAIT' },
+                ],
+            };
+            const before = structuredClone(journey);
+            /**
+             * Finds the dependencies in the same way as getDependentFiles.
+             *
+             * @param {string} type dependent type
+             * @returns {string[]} keys
+             */
+            const getKeys = (type) =>
+                Journey.definition.dependencyGraph[type].flatMap(
+                    (field) => Journey.getNestedValue(journey, field, type) || []
+                );
+            assert.deepEqual(getKeys('mobilePush'), ['pushWithoutAsset']);
+            assert.deepEqual(getKeys('mobileMessage'), ['smsWithoutAsset']);
+            assert.deepEqual(getKeys('mobilePushApp'), ['someApp']);
+            assert.deepEqual(getKeys('asset'), ['someAsset']);
+            assert.deepEqual(journey, before, 'the journey itself should not be changed');
         });
 
         it('Should create a journey template via buildTemplate with --dependencies', async () => {

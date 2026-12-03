@@ -7,6 +7,9 @@ declare namespace _default {
     let keepId: boolean;
     let keyIsFixed: boolean;
     let keyField: string;
+    namespace skipValidation {
+        let noGuidKeys: boolean;
+    }
     let nameField: string;
     let createdDateField: string;
     let createdNameField: any;

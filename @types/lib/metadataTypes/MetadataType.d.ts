@@ -317,6 +317,18 @@ declare class MetadataType {
     static createOrUpdate(metadataMap: MetadataTypeMap, metadataKey: string, hasError: boolean, metadataToUpdate: MetadataTypeItemDiff[], metadataToCreate: MetadataTypeItem[]): Promise<"create" | "update" | "skip">;
     /**
      * helper for {@link MetadataType.createOrUpdate}
+     * --changeKeyField and --changeKeyValue only change the key of existing items. If the item was not found under the key
+     * in the deploy package but an item with the new key exists, its key was most likely changed by an earlier deploy.
+     * Creating the item again then usually fails (e.g. because the name is taken), so explain what happened.
+     *
+     * @param {MetadataTypeItem} metadataItem item that is about to be created
+     * @param {string} metadataKey key of the item in the deploy package
+     * @param {number} maxKeyLength maximum key length of the type
+     * @returns {void}
+     */
+    static _warnIfKeyAlreadyChanged(metadataItem: MetadataTypeItem, metadataKey: string, maxKeyLength: number): void;
+    /**
+     * helper for {@link MetadataType.createOrUpdate}
      *
      * @param {MetadataTypeItem} metadataItem to be deployed item
      * @returns {MetadataTypeItem} cached item or undefined
@@ -353,10 +365,18 @@ declare class MetadataType {
      * helper for {@link MetadataType.updateREST} and {@link MetadataType.updateSOAP} that removes old files after the key was changed
      *
      * @param {MetadataTypeItem} metadataEntry a single metadata Entry
-     * @param {boolean} [keepMap] some types require to check the old-key new-key relationship in their postDeployTasks; currently used by dataExtension only
+     * @param {boolean} [keepMap] some types require to check the old-key new-key relationship in their postDeployTasks; currently used by automation and dataExtension
      * @returns {Promise.<void>} -
      */
     static _postChangeKeyTasks(metadataEntry: MetadataTypeItem, keepMap?: boolean): Promise<void>;
+    /**
+     * helper for {@link MetadataType._postChangeKeyTasks} that removes the files of the old key after the key was changed
+     *
+     * @param {string} oldKey key before the update
+     * @param {string} newKey key after the update
+     * @returns {Promise.<void>} -
+     */
+    static _deleteFilesOfOldKey(oldKey: string, newKey: string): Promise<void>;
     /**
      * Updates a single metadata entry via fuel-soap (generic lib not wrapper)
      *
@@ -788,14 +808,39 @@ declare class MetadataType {
      * @property {{type:string[], options: ValidationRules}[]} [overrides] flags metadata that did not get a proper key
      */
     /**
+     * reads the extracted code of an item from disk so that validation rules can check it during deploy and buildDefinition.
+     * Overwritten by types that store code in separate files.
+     *
+     * @param {MetadataTypeItem} metadata a single item as stored in its json file; must not be modified
+     * @param {string} dir folder that contains the type folder (deploy/cred/bu or the template folder)
+     * @param {string} [templateName] name of the template file, if different from the key
+     * @returns {Promise.<CodeExtract[] | null>} code of the item; null if the type has no extracted code
+     */
+    static getCodeForValidation(metadata: MetadataTypeItem, dir: string, templateName?: string): Promise<CodeExtract[] | null>;
+    /**
+     * helper for {@link MetadataType.getCodeForValidation} for types that keep their code in one file next to the json
+     *
+     * @param {MetadataTypeItem} metadata a single item
+     * @param {string} dir folder that contains the type folder
+     * @param {string | undefined} templateName name of the template file, if different from the key
+     * @param {string[]} fileExtArr possible file extensions, first match wins
+     * @returns {Promise.<CodeExtract[] | null>} code of the item; null if no file was found
+     */
+    static _readCodeFileForValidation(metadata: MetadataTypeItem, dir: string, templateName: string | undefined, fileExtArr: string[]): Promise<CodeExtract[] | null>;
+    /**
      * Gets executed before deploying metadata
      *
      * @param {'retrieve'|'buildDefinition'|'deploy'} method used to select the right config
      * @param {MetadataTypeItem | CodeExtractItem} originalItem a single metadata item
      * @param {string} targetDir folder where files for deployment are stored
+     * @param {{dir: string, templateName: string, variables: TemplateMap}} [codeSource] buildDefinition only: where the code of the item is read from and how it is templated
      * @returns {Promise.<MetadataTypeItem | CodeExtractItem>} Promise of a single metadata item
      */
-    static validation(method: "retrieve" | "buildDefinition" | "deploy", originalItem: MetadataTypeItem | CodeExtractItem, targetDir: string): Promise<MetadataTypeItem | CodeExtractItem>;
+    static validation(method: "retrieve" | "buildDefinition" | "deploy", originalItem: MetadataTypeItem | CodeExtractItem, targetDir: string, codeSource?: {
+        dir: string;
+        templateName: string;
+        variables: TemplateMap;
+    }): Promise<MetadataTypeItem | CodeExtractItem>;
 }
 declare namespace MetadataType {
     namespace definition {

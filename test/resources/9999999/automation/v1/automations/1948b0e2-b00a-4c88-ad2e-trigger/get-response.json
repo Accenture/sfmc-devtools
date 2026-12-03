@@ -1,0 +1,23 @@
+{
+    "id": "1948b0e2-b00a-4c88-ad2e-trigger",
+    "name": "testExisting_automation_trigger",
+    "description": "",
+    "key": "testExisting_automation_trigger",
+    "type": "automationtriggered",
+    "statusId": 7,
+    "status": "AwaitingTrigger",
+    "categoryId": 290937,
+    "schedule": {
+        "scheduleStatus": "none"
+    },
+    "automationTrigger": {
+        "fileNamePattern": "Individual",
+        "fileNamePatternType": 2,
+        "fileTransferLocationId": "5fc2cc79-b4fb-465d-bc09-7dacf8afebae",
+        "folderLocation": "",
+        "sampleFileName": "Individual2024092401.csv",
+        "queueFiles": true,
+        "status": 0
+    },
+    "steps": []
+}

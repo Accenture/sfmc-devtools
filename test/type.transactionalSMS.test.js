@@ -6,6 +6,7 @@ import chaiFiles from 'chai-files';
 import cache from '../lib/util/cache.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
+import TransactionalSMS from '../lib/metadataTypes/TransactionalSMS.js';
 chai.use(chaiFiles);
 
 describe('type: transactionalSMS', () => {
@@ -46,6 +47,122 @@ describe('type: transactionalSMS', () => {
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
+        });
+
+        describe('listed definition that cannot be read by key', () => {
+            const notFoundBody = { message: 'Unable to find definition', errorcode: 30003 };
+            const expectedWarning =
+                ' ☇ skipping transactionalSMS testExisting_tsms / testExisting_tsms (status: Active): ' +
+                'listed on the server but could not be read: Unable to find definition (30003)';
+
+            it('Should warn on a full retrieve instead of dropping it silently', async () => {
+                // GIVEN
+                testUtils.mockRESTError(
+                    'sms/definitions/testExisting_tsms',
+                    404,
+                    notFoundBody,
+                    'get'
+                );
+                // WHEN
+                const { messages } = await testUtils.runCapturing('warn', () =>
+                    handler.retrieve('testInstance/testBU', ['transactionalSMS'])
+                );
+                // THEN
+                assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+                assert.include(messages, expectedWarning);
+                const result = cache.getCache();
+                assert.equal(
+                    result.transactionalSMS ? Object.keys(result.transactionalSMS).length : 0,
+                    0,
+                    'no transactionalSMS expected'
+                );
+            });
+
+            it('Should warn on a single-key retrieve', async () => {
+                // GIVEN
+                testUtils.mockRESTError(
+                    'sms/definitions/testExisting_tsms',
+                    404,
+                    notFoundBody,
+                    'get'
+                );
+                // WHEN
+                const { messages } = await testUtils.runCapturing('warn', () =>
+                    handler.retrieve(
+                        'testInstance/testBU',
+                        ['transactionalSMS'],
+                        ['testExisting_tsms']
+                    )
+                );
+                // THEN
+                assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+                assert.include(messages, expectedWarning);
+            });
+
+            it('Should NOT warn on a single-key retrieve if the listed definition is deleted', async () => {
+                // GIVEN
+                testUtils.mockRESTError(
+                    'sms/definitions/testExisting_tsms',
+                    404,
+                    notFoundBody,
+                    'get'
+                );
+                // the shared list fixture only holds an active definition; mark it deleted for this test
+                const originalRetrieveREST = TransactionalSMS.retrieveREST;
+                /**
+                 * marks every listed definition as deleted
+                 *
+                 * @param {...string} args arguments of retrieveREST
+                 * @returns {Promise.<{metadata: object, type: string}>} list with deleted items
+                 */
+                TransactionalSMS.retrieveREST = async function (...args) {
+                    const response = await originalRetrieveREST.apply(this, args);
+                    for (const item of Object.values(response.metadata)) {
+                        item.status = 'Deleted';
+                    }
+                    return response;
+                };
+                let messages;
+                try {
+                    // WHEN
+                    ({ messages } = await testUtils.runCapturing('warn', () =>
+                        handler.retrieve(
+                            'testInstance/testBU',
+                            ['transactionalSMS'],
+                            ['testExisting_tsms']
+                        )
+                    ));
+                } finally {
+                    TransactionalSMS.retrieveREST = originalRetrieveREST;
+                }
+                // THEN
+                assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+                assert.isEmpty(
+                    messages.filter((msg) => msg.includes('testExisting_tsms')),
+                    'no warning expected for a deleted definition'
+                );
+            });
+
+            it('Should still warn on a single-key retrieve if the list cannot be loaded', async () => {
+                // GIVEN
+                // the list endpoint fails as well (its path is part of the read-by-key path)
+                testUtils.mockRESTError('sms/definitions/', 404, notFoundBody, 'get');
+                // WHEN
+                const { messages } = await testUtils.runCapturing('warn', () =>
+                    handler.retrieve(
+                        'testInstance/testBU',
+                        ['transactionalSMS'],
+                        ['testExisting_tsms']
+                    )
+                );
+                // THEN
+                assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+                assert.include(
+                    messages,
+                    ' ☇ skipping transactionalSMS testExisting_tsms: could not be read: Unable to find definition (30003). ' +
+                        'Checking the list of definitions failed as well: Unable to find definition'
+                );
+            });
         });
     });
 

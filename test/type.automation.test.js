@@ -5,7 +5,9 @@ const expect = chai.expect;
 import chaiFiles from 'chai-files';
 import cache from '../lib/util/cache.js';
 import * as testUtils from './utils.js';
+import File from '../lib/util/file.js';
 import handler from '../lib/index.js';
+import Automation from '../lib/metadataTypes/Automation.js';
 chai.use(chaiFiles);
 
 describe('type: automation', function () {
@@ -65,6 +67,159 @@ describe('type: automation', function () {
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
+        });
+
+        it('Should warn when the notifications of an automation cannot be retrieved', async () => {
+            // GIVEN the notification API fails for testExisting_automation
+            testUtils.mockRESTError(
+                '/legacy/v1/beta/automations/notifications/RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow',
+                400,
+                undefined,
+                'get'
+            );
+            // WHEN
+            const { messages } = await testUtils.runCapturing('warn', () =>
+                handler.retrieve('testInstance/testBU', ['automation'], ['testExisting_automation'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.equal(
+                messages.some((message) =>
+                    message.includes(
+                        '☇ issue retrieving Notifications for automation testExisting_automation'
+                    )
+                ),
+                true,
+                'expected a warning about the failed notification retrieve. Got: ' +
+                    JSON.stringify(messages)
+            );
+            const json = await testUtils.getActualJson('testExisting_automation', 'automation');
+            assert.equal(json.notifications, undefined, 'no notifications could be retrieved');
+            return;
+        });
+
+        it('Should retrieve an automation started by a trigger and document it', async () => {
+            // WHEN
+            await handler.retrieve(
+                'testInstance/testBU',
+                ['automation'],
+                ['testExisting_automation_trigger']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.deepEqual(
+                await testUtils.getActualJson('testExisting_automation_trigger', 'automation'),
+                await testUtils.getExpectedJson('9999999', 'automation', 'retrieve-trigger'),
+                'returned metadata was not equal expected'
+            );
+            expect(
+                await testUtils.getActualDoc('testExisting_automation_trigger', 'automation')
+            ).to.equal(
+                await testUtils.getExpectedFile('9999999', 'automation', 'retrieve-trigger', 'md')
+            );
+            return;
+        });
+    });
+
+    describe('Document ================', () => {
+        /** @type {function(object, object[][]): string} */
+        const generateDocMd = Automation['_generateDocMd'].bind(Automation);
+        const automation = {
+            key: 'testExisting_automation_trigger',
+            name: 'testExisting_automation_trigger',
+            r__folder_Path: 'my automations',
+            status: 'AwaitingTrigger',
+        };
+
+        it('Should show the operator name if the stored file still has its number', () => {
+            const json = {
+                ...automation,
+                type: 'automationtriggered',
+                automationTrigger: {
+                    fileNamePattern: 'Individual',
+                    fileNamePatternType: 2,
+                    folderLocation: '',
+                    sampleFileName: 'Individual2024092401.csv',
+                    queueFiles: true,
+                    status: 0,
+                    r__fileLocation_name: 'testExisting_fileLocation_gcp_name',
+                },
+            };
+            const original = structuredClone(json);
+            const output = generateDocMd(json, []);
+
+            expect(output).to.contain('**Started by:** Trigger\n');
+            expect(output).to.contain(
+                '**Trigger:**\n\n' +
+                    '* Queue Files: true\n' +
+                    '* Operator: Begins with\n' +
+                    '* Pattern: Individual\n' +
+                    '* Sample File Name: Individual2024092401.csv\n' +
+                    '* File Location: testExisting_fileLocation_gcp_name\n' +
+                    '* Folder: n/a\n\n'
+            );
+            assert.deepEqual(json, original, 'metadata should not have been changed');
+        });
+
+        it('Should show trigger values that could not be resolved or are missing', () => {
+            const unresolved = generateDocMd(
+                {
+                    ...automation,
+                    type: 'automationtriggered',
+                    automationTrigger: {
+                        fileNamePatternType: 99,
+                        fileTransferLocationId: 'unknown-id',
+                        folderLocation: 'my/folder',
+                        queueFiles: false,
+                    },
+                },
+                []
+            );
+            expect(unresolved).to.contain(
+                '**Trigger:**\n\n' +
+                    '* Queue Files: false\n' +
+                    '* Operator: 99\n' +
+                    '* Pattern: n/a\n' +
+                    '* Sample File Name: n/a\n' +
+                    '* File Location: _Could not find file location with ID unknown-id_\n' +
+                    '* Folder: my/folder\n\n'
+            );
+
+            const missing = generateDocMd(
+                {
+                    ...automation,
+                    type: 'automationtriggered',
+                    automationTrigger: { fileNamePattern: 'Individual', queueFiles: true },
+                },
+                []
+            );
+            expect(missing).to.contain('* Operator: n/a\n');
+            expect(missing).to.contain('* File Location: n/a\n');
+        });
+
+        it('Should keep the documentation of file drop automations', () => {
+            const output = generateDocMd(
+                {
+                    ...automation,
+                    type: 'triggered',
+                    fileTrigger: {
+                        fileNamingPattern: 'Individual',
+                        folderLocationText: 'import',
+                        isPublished: false,
+                        queueFiles: true,
+                    },
+                },
+                []
+            );
+
+            expect(output).to.contain('**Started by:** File Drop\n');
+            expect(output).to.contain(
+                '**File Trigger:**\n\n' +
+                    '* Queue Files: true\n' +
+                    '* Published: false\n' +
+                    '* Pattern: Individual\n' +
+                    '* Folder:  import\n\n'
+            );
         });
     });
 
@@ -149,6 +304,229 @@ describe('type: automation', function () {
                 testUtils.getAPIHistoryLength(),
                 52,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should update notifications of an automation when its key is changed via --changeKeyValue', async () => {
+            // GIVEN
+            handler.setOptions({ changeKeyValue: 'testExisting_automation_renamed' });
+            // SFMC answers the update with the new key; the shared fixture still holds the old one
+            const originalUpdate = Automation.update;
+            /**
+             * wraps Automation.update for this test
+             *
+             * @param {object} metadata single metadata entry
+             * @param {object} metadataBefore cached version of the entry
+             * @returns {Promise.<object>} update response
+             */
+            Automation.update = async function (metadata, metadataBefore) {
+                const response = await originalUpdate.call(this, metadata, metadataBefore);
+                return response ? { ...response, key: metadata.key } : response;
+            };
+            // WHEN
+            try {
+                await handler.deploy(
+                    'testInstance/testBU',
+                    ['automation'],
+                    ['testExisting_automation']
+                );
+            } finally {
+                Automation.update = originalUpdate;
+            }
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            const updateCallout = testUtils.getRestCallout('patch', '/automation/v1/automations/%');
+            assert.equal(
+                updateCallout?.key,
+                'testExisting_automation_renamed',
+                'key should have been changed'
+            );
+            const notificationCallout = testUtils.getRestCallout(
+                'post',
+                '/legacy/v1/beta/automations/notifications/RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow'
+            );
+            assert.deepEqual(
+                notificationCallout?.workers?.map((worker) => ({
+                    definition: worker.definition,
+                    notificationType: worker.notificationType,
+                    body: worker.body,
+                })),
+                [
+                    {
+                        definition: 'error-updated@test.accenture.com',
+                        notificationType: 'Error',
+                        body: 'test updated',
+                    },
+                    {
+                        definition: 'error2-updated@test.accenture.com',
+                        notificationType: 'Error',
+                        body: 'test updated',
+                    },
+                ],
+                'notifications of the deployment package should have been sent'
+            );
+            return;
+        });
+
+        it('Should warn when notifications cannot be updated because the legacyId is missing', async () => {
+            // GIVEN an update response without legacyId
+            const originalUpdate = Automation.update;
+            /**
+             * wraps Automation.update for this test
+             *
+             * @param {object} metadata single metadata entry
+             * @param {object} metadataBefore cached version of the entry
+             * @returns {Promise.<object>} update response
+             */
+            Automation.update = async function (metadata, metadataBefore) {
+                const response = await originalUpdate.call(this, metadata, metadataBefore);
+                if (response) {
+                    delete response.legacyId;
+                }
+                return response;
+            };
+            // WHEN
+            let messages;
+            try {
+                ({ messages } = await testUtils.deployCapturing('warn', 'automation', [
+                    'testExisting_automation',
+                ]));
+            } finally {
+                Automation.update = originalUpdate;
+            }
+            // THEN
+            assert.equal(
+                messages.some((message) =>
+                    message.includes(
+                        "☇ skipping notification update for automation 'testExisting_automation': legacyId not found"
+                    )
+                ),
+                true,
+                'expected a warning about the skipped notification update. Got: ' +
+                    JSON.stringify(messages)
+            );
+            assert.equal(
+                testUtils.getRestCallout(
+                    'post',
+                    '/legacy/v1/beta/automations/notifications/%',
+                    false,
+                    true
+                ),
+                null,
+                'notifications should not have been sent'
+            );
+            return;
+        });
+
+        it('Should send one notification worker per email address', async () => {
+            // WHEN
+            const { messages } = await testUtils.runCapturing('info', () =>
+                handler.deploy('testInstance/testBU', ['automation'], ['testExisting_automation'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            const notificationCallout = testUtils.getRestCallout(
+                'post',
+                '/legacy/v1/beta/automations/notifications/RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow'
+            );
+            assert.deepEqual(
+                notificationCallout?.workers?.map((worker) => ({
+                    definition: worker.definition,
+                    notificationType: worker.notificationType,
+                    body: worker.body,
+                })),
+                [
+                    {
+                        definition: 'error-updated@test.accenture.com',
+                        notificationType: 'Error',
+                        body: 'test updated',
+                    },
+                    {
+                        definition: 'error2-updated@test.accenture.com',
+                        notificationType: 'Error',
+                        body: 'test updated',
+                    },
+                ],
+                'SFMC needs one worker per email address'
+            );
+            assert.equal(
+                messages.some((message) =>
+                    message.includes(
+                        " - updated notifications for automation 'testExisting_automation'"
+                    )
+                ),
+                true,
+                'expected the notification update to be logged. Got: ' + JSON.stringify(messages)
+            );
+            return;
+        });
+
+        it('Should remove notifications of an existing automation deployed without them, but not send any for a new one', async () => {
+            // GIVEN the existing automation has no notifications in the deployment package
+            const path =
+                './deploy/testInstance/testBU/automation/testExisting_automation.automation-meta.json';
+            const item = await File.readJSON(path);
+            delete item.notifications;
+            await File.writeJSON(path, item);
+            // WHEN
+            const { messages } = await testUtils.runCapturing('info', () =>
+                handler.deploy(
+                    'testInstance/testBU',
+                    ['automation', 'verification'],
+                    ['testExisting_automation', 'testNew_automation', 'testNew_automation__s1.7']
+                )
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            const notificationCallouts = testUtils.getRestCallout(
+                'post',
+                '/legacy/v1/beta/automations/notifications/%',
+                true
+            );
+            assert.deepEqual(
+                notificationCallouts?.map((callout) => ({
+                    programId: callout.programId,
+                    workers: callout.workers,
+                })),
+                [
+                    {
+                        programId: 'RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow',
+                        workers: [],
+                    },
+                ],
+                'only the existing automation should get an empty notification update'
+            );
+            assert.equal(
+                messages.some((message) =>
+                    message.includes(
+                        " - removed notifications for automation 'testExisting_automation'"
+                    )
+                ),
+                true,
+                'expected the notification removal to be logged. Got: ' + JSON.stringify(messages)
+            );
+            return;
+        });
+
+        it('Should not log a notification update that failed', async () => {
+            // GIVEN SFMC refuses the notification update
+            testUtils.mockRESTError(
+                '/legacy/v1/beta/automations/notifications/RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow',
+                400,
+                undefined,
+                'post'
+            );
+            // WHEN
+            const { messages } = await testUtils.runCapturing('info', () =>
+                handler.deploy('testInstance/testBU', ['automation'], ['testExisting_automation'])
+            );
+            // THEN
+            assert.equal(
+                messages.some((message) => message.includes(' - updated notifications')),
+                false,
+                'a failed notification update must not be logged as updated. Got: ' +
+                    JSON.stringify(messages)
             );
             return;
         });
@@ -365,7 +743,7 @@ describe('type: automation', function () {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                74,
+                75,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
@@ -409,7 +787,7 @@ describe('type: automation', function () {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                76,
+                77,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
@@ -453,7 +831,7 @@ describe('type: automation', function () {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                76,
+                77,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
@@ -497,7 +875,7 @@ describe('type: automation', function () {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                69,
+                70,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
@@ -541,7 +919,7 @@ describe('type: automation', function () {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                76,
+                77,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
@@ -585,7 +963,7 @@ describe('type: automation', function () {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                76,
+                77,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;

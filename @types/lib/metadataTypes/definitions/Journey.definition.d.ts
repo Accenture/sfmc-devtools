@@ -553,6 +553,12 @@ declare namespace _default {
             retrieving: boolean;
             template: boolean;
         };
+        'activities[].configurationArguments.triggeredSend.r__email_name': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
         'activities[].configurationArguments.triggeredSend.updateSubscriber': {
             isCreateable: boolean;
             isUpdateable: boolean;
@@ -566,6 +572,78 @@ declare namespace _default {
             template: boolean;
         };
         'activities[].configurationArguments.r__transactionalEmail_key': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'activities[].configurationArguments.r__asset_key': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'activities[].configurationArguments.r__asset_name_readOnly': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'activities[].configurationArguments.r__mobileCode_key': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'activities[].configurationArguments.r__mobileKeyword_key': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'activities[].configurationArguments.r__mobileKeyword_key.current': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'activities[].configurationArguments.r__mobileKeyword_key.next': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'activities[].configurationArguments.r__mobileMessage_key': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'activities[].configurationArguments.r__mobileMessage_name': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'activities[].configurationArguments.r__mobilePush_key': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'activities[].configurationArguments.r__mobilePush_name': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'activities[].configurationArguments.r__mobilePushApp_key': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'activities[].configurationArguments.r__mobilePushApp_name': {
             isCreateable: boolean;
             isUpdateable: boolean;
             retrieving: boolean;
@@ -675,6 +753,12 @@ declare namespace _default {
         };
         'activities[].metaData': {
             skipValidation: boolean;
+        };
+        'activities[].metaData.highThroughput.r__dataExtension_key': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
         };
         'activities[].schema': {
             skipValidation: boolean;
@@ -1076,6 +1160,12 @@ declare namespace _default {
             template: boolean;
         };
         'triggers[].metaData.entrySourceGroupConfigUrl': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'triggers[].metaData.r__dataExtension_key': {
             isCreateable: boolean;
             isUpdateable: boolean;
             retrieving: boolean;

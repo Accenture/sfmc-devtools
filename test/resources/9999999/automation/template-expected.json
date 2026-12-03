@@ -53,7 +53,7 @@
             "type": "Complete"
         },
         {
-            "email": ["error@test.accenture.com"],
+            "email": ["error@test.accenture.com", "error2@test.accenture.com"],
             "message": "test",
             "type": "Error"
         }

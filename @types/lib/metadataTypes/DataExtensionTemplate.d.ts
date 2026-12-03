@@ -48,6 +48,9 @@ declare namespace DataExtensionTemplate {
         idField: string;
         keyIsFixed: boolean;
         keyField: string;
+        skipValidation: {
+            noGuidKeys: boolean;
+        };
         nameField: string;
         restPagination: boolean;
         type: string;
