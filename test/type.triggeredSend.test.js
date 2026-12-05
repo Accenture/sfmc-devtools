@@ -282,6 +282,102 @@ describe('type: triggeredSend', () => {
             );
             return;
         });
+
+        it('Should skip a paused triggeredSend by key without --recover', async () => {
+            // WHEN
+            const replace = await handler.refresh('testInstance/testBU', {
+                triggeredSend: ['testExisting_triggeredSend_paused'],
+            });
+            // THEN
+            assert.equal(process.exitCode, 1, 'refresh should have logged an error');
+            assert.deepEqual(
+                replace['testInstance/testBU'].triggeredSend,
+                [],
+                'paused triggeredSend should not have been refreshed'
+            );
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                1,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should publish and start a paused triggeredSend by key with --recover', async () => {
+            handler.setOptions({ recover: true });
+            // WHEN
+            const replace = await handler.refresh('testInstance/testBU', {
+                triggeredSend: ['testExisting_triggeredSend_paused'],
+            });
+            // THEN
+            assert.equal(process.exitCode, 0, 'refresh should not have thrown an error');
+            assert.deepEqual(
+                replace['testInstance/testBU'].triggeredSend,
+                ['testExisting_triggeredSend_paused'],
+                'paused triggeredSend should have been refreshed'
+            );
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                3,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            const updates = testUtils.getSoapCallouts('Update', 'TriggeredSendDefinition');
+            assert.equal(updates.length, 2, 'should have sent publish and start only');
+            assert.include(updates[0], '<RefreshContent>true</RefreshContent>', 'publish first');
+            assert.include(
+                updates[1],
+                '<TriggeredSendStatus>Active</TriggeredSendStatus>',
+                'start second'
+            );
+            assert.notInclude(
+                updates.join(''),
+                '<TriggeredSendStatus>Inactive</TriggeredSendStatus>',
+                'should not have paused it again'
+            );
+            return;
+        });
+
+        it('Should refresh an active triggeredSend by key with --recover as usual', async () => {
+            handler.setOptions({ recover: true });
+            // WHEN
+            const replace = await handler.refresh('testInstance/testBU', {
+                triggeredSend: ['testExisting_triggeredSend'],
+            });
+            // THEN
+            assert.equal(process.exitCode, 0, 'refresh should not have thrown an error');
+            assert.deepEqual(
+                replace['testInstance/testBU'].triggeredSend,
+                ['testExisting_triggeredSend'],
+                'active triggeredSend should have been refreshed'
+            );
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                4,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should refuse --recover without keys', async () => {
+            handler.setOptions({ recover: true });
+            // WHEN
+            const replace = await handler.refresh('testInstance/testBU', {
+                triggeredSend: null,
+            });
+            // THEN
+            assert.equal(process.exitCode, 1, 'refresh should have logged an error');
+            assert.deepEqual(
+                replace['testInstance/testBU'].triggeredSend,
+                [],
+                'nothing should have been refreshed'
+            );
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                0,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
     });
 
     describe('Start (Execute) ================', () => {
