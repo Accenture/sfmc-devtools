@@ -4,6 +4,7 @@ const expect = chai.expect;
 
 import chaiFiles from 'chai-files';
 import cache from '../lib/util/cache.js';
+import File from '../lib/util/file.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
 chai.use(chaiFiles);
@@ -176,6 +177,48 @@ describe('type: dataExtension', () => {
                 testUtils.getAPIHistoryLength(),
                 10,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should not report template fields as missing when updating a template-based dataExtension', async () => {
+            // GIVEN the existing DE is based on the TriggeredSendDataExtension template (fields SubscriberKey, EmailAddress)
+            const path =
+                './deploy/testInstance/testBU/dataExtension/testExisting_dataExtension.dataExtension-meta.json';
+            const item = await File.readJSON(path);
+            item.r__dataExtensionTemplate_name = 'TriggeredSendDataExtension';
+            await File.writeJSON(path, item);
+            // WHEN
+            const { messages } = await testUtils.runCapturing(['warn', 'info'], () =>
+                handler.deploy(
+                    'testInstance/testBU',
+                    ['dataExtension'],
+                    ['testExisting_dataExtension']
+                )
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            const warning = messages.find((msg) =>
+                msg.includes('on the server but not in the deploy payload')
+            );
+            assert.include(
+                warning,
+                'found 2 fields',
+                'only the 2 genuinely extra server fields should be reported'
+            );
+            const deleteHint = messages.find((msg) => msg.includes('mcdev delete'));
+            assert.include(
+                deleteHint,
+                'dataExtensionField:"testExisting_dataExtension.numberField"'
+            );
+            assert.include(
+                deleteHint,
+                'dataExtensionField:"testExisting_dataExtension.decimalField"'
+            );
+            assert.notInclude(
+                deleteHint,
+                'EmailAddress',
+                'template field EmailAddress must not be suggested for deletion'
             );
             return;
         });

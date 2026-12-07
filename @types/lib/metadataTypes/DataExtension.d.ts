@@ -47,6 +47,14 @@ declare class DataExtension extends MetadataType {
      */
     static upsert(metadataMap: DataExtensionMap, deployDir: string): Promise<MetadataTypeMap>;
     /**
+     * returns the names of the fields that the data extension's template adds by itself.
+     * preDeployTasks removed them from the deploy payload, so they must not be reported as missing
+     *
+     * @param {DataExtensionItem} metadata a single data Extension after preDeployTasks
+     * @returns {string[]} field names defined by the template; empty if there is no (known) template
+     */
+    static "__#private@#getTemplateFieldNames"(metadata: DataExtensionItem): string[];
+    /**
      * helper for {@link DataExtension.upsert}
      *
      * @param {object} res -
