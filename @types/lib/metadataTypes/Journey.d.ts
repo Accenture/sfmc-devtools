@@ -19,6 +19,16 @@ export type TypeKeyCombo = import("../../types/mcdev.d.js").TypeKeyCombo;
  */
 declare class Journey extends MetadataType {
     /**
+     * splits the journey input of the user into key or id and the optional version.
+     * Accepts `<key>`, `<key>/<version>`, `id:<id>`, `id:<id>/<version>` and the `%23`-prefixed id copied from the journey URL (with or without `id:`).
+     * Journey keys cannot contain a forward-slash, hence everything after the first one is the version.
+     *
+     * @private
+     * @param {string} input key or id of the journey, optionally followed by /<version>
+     * @returns {{key: string, objectId: string, version: string}} key is only set for key input, objectId only for id input, version only if one was appended
+     */
+    private static _parseKeyInput;
+    /**
      * Retrieves Metadata of Journey
      *
      * @param {string} retrieveDir Directory where retrieved metadata directory will be saved
@@ -168,7 +178,7 @@ declare class Journey extends MetadataType {
      * a function to validate the journey via API
      *
      * @param {string[]} keyArr keys or ids of the metadata
-     * @returns {Promise.<string[]>} Returns list of updated keys/ids that were published. Success could only be seen with a delay in the UI because the publish-endpoint is async
+     * @returns {Promise.<string[]>} Returns list of keys of the journeys that were validated without errors
      */
     static validate(keyArr: string[]): Promise<string[]>;
     /**
