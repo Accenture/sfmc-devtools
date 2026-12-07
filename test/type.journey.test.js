@@ -21,6 +21,40 @@ const mobileIdAccess =
 import * as testUtils from './utils.js';
 chai.use(chaiFiles);
 
+/**
+ * asserts that the warnings of a successful publish/validate status were logged as gray info suggestions
+ *
+ * @param {string[]} infos captured info messages
+ * @param {string[]} warns captured warn messages
+ */
+function assertSuggestionsLoggedAsGrayInfo(infos, warns) {
+    assert.include(
+        infos,
+        ' ' + Util.getGrayMsg('   Suggestions from Salesforce:'),
+        'suggestions header should be logged as gray info'
+    );
+    assert.include(
+        infos,
+        ' ' +
+            Util.getGrayMsg(
+                '     #1: The journey has a long wait (1 days), please consider reducing wait to under 4 minutes.'
+            ),
+        'suggestion text should be logged as gray info'
+    );
+    assert.include(
+        infos,
+        ' ' + Util.getGrayMsg('     Code: 121547'),
+        'suggestion code should be logged as gray info'
+    );
+    assert.isFalse(
+        warns.some(
+            (message) =>
+                message.includes('Warnings:') || message.includes('The journey has a long wait')
+        ),
+        'suggestions should not be logged as warn'
+    );
+}
+
 describe('type: journey', function () {
     // file-system heavy suite: keep it green on slow/loaded machines
     this.timeout(30_000);
@@ -2631,13 +2665,35 @@ describe('type: journey', function () {
 
             handler.setOptions({ skipStatusCheck: false, _runningTest: true });
             // WHEN
-            const publish = await handler.publish(
-                'testInstance/testBU',
-                ['journey'],
-                ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+            /** @type {string[]} */
+            let infos = [];
+            const { result: publish, messages: warns } = await testUtils.runCapturing(
+                'warn',
+                async () => {
+                    const captured = await testUtils.runCapturing('info', () =>
+                        handler.publish(
+                            'testInstance/testBU',
+                            ['journey'],
+                            ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+                        )
+                    );
+                    infos = captured.messages;
+                    return captured.result;
+                }
             );
             // THEN
             assert.equal(process.exitCode, 1, 'publish should have thrown an error');
+            // a failed publish keeps showing the API's warnings as warnings
+            assert.include(warns, '    Warnings:', 'warnings header should be logged as warn');
+            assert.include(
+                warns,
+                '      #1: Last modified date for email activity is more then 6 months ago. Please review the content or use path optimizer to test it.',
+                'warning text should be logged as warn without gray'
+            );
+            assert.isFalse(
+                infos.some((message) => message.includes('Suggestions from Salesforce')),
+                'failed publish should not show suggestions'
+            );
             // retrieve result
             assert.equal(
                 publish['testInstance/testBU']?.journey.length,
@@ -2673,13 +2729,25 @@ describe('type: journey', function () {
 
             handler.setOptions({ skipStatusCheck: false, _runningTest: true });
             // WHEN
-            const publish = await handler.publish(
-                'testInstance/testBU',
-                ['journey'],
-                ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+            /** @type {string[]} */
+            let infos = [];
+            const { result: publish, messages: warns } = await testUtils.runCapturing(
+                'warn',
+                async () => {
+                    const captured = await testUtils.runCapturing('info', () =>
+                        handler.publish(
+                            'testInstance/testBU',
+                            ['journey'],
+                            ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+                        )
+                    );
+                    infos = captured.messages;
+                    return captured.result;
+                }
             );
             // THEN
             assert.equal(process.exitCode, 0, 'publish should not have thrown an error');
+            assertSuggestionsLoggedAsGrayInfo(infos, warns);
             // retrieve result
             assert.deepEqual(
                 publish['testInstance/testBU']?.journey,
@@ -2900,6 +2968,48 @@ describe('type: journey', function () {
                 validateCallout,
                 await testUtils.getExpectedJson('9999999', 'journey', 'validate-callout'),
                 'validate-payload JSON was not equal expected'
+            );
+
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                3,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should validate a journey by id w/ version with successful status check but with warnings', async () => {
+            await testUtils.copyFile(
+                'interaction/v1/interactions/validateStatus/45f06c0a-3ed2-48b2-a6a8-b5119253f01c/get-response-successWarnings.json',
+                'interaction/v1/interactions/validateStatus/45f06c0a-3ed2-48b2-a6a8-b5119253f01c/get-response.json'
+            );
+
+            handler.setOptions({ _runningTest: true });
+            // WHEN
+            /** @type {string[]} */
+            let infos = [];
+            const { result: validate, messages: warns } = await testUtils.runCapturing(
+                'warn',
+                async () => {
+                    const captured = await testUtils.runCapturing('info', () =>
+                        handler.validate(
+                            'testInstance/testBU',
+                            ['journey'],
+                            ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+                        )
+                    );
+                    infos = captured.messages;
+                    return captured.result;
+                }
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'validate should not have thrown an error');
+            assertSuggestionsLoggedAsGrayInfo(infos, warns);
+            // retrieve result
+            assert.deepEqual(
+                validate['testInstance/testBU']?.journey,
+                ['testExisting_journey_Multistep'],
+                'should have validated the journey'
             );
 
             assert.equal(
