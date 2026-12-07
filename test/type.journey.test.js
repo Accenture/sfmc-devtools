@@ -2679,11 +2679,11 @@ describe('type: journey', function () {
                 ' - Skipping status check for publishing journey testExisting_journey_Multistep (testExisting_journey_Multistep/1) due to --skipStatusCheck flag',
                 'skipStatusCheck warning should show name, key and version of the journey'
             );
-            // retrieve result
+            // retrieve result: the journey key, not the id/version input
             assert.deepEqual(
                 publish['testInstance/testBU']?.journey,
-                ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1'],
-                'should have published the right journey'
+                ['testExisting_journey_Multistep'],
+                'should have returned the journey key of the published journey'
             );
 
             // get callouts
@@ -2698,6 +2698,51 @@ describe('type: journey', function () {
                 'publish-payload JSON was not equal expected'
             );
             // confirm event was downloaded
+            assert.deepEqual(
+                await testUtils.getActualJson(
+                    'DEAudience-2e3c73b6-48cc-2ec0-5522-48636e1a236e',
+                    'event'
+                ),
+                await testUtils.getExpectedJson('9999999', 'event', 'get-published'),
+                'returned JSON was not equal expected'
+            );
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                33,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should publish a journey by key w/ version and return the journey key', async () => {
+            handler.setOptions({ skipStatusCheck: true });
+            // WHEN
+            const publish = await handler.publish(
+                'testInstance/testBU',
+                ['journey'],
+                ['testExisting_journey_Multistep/1']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'publish should not have thrown an error');
+            // retrieve result: the journey key, not the key/version input
+            assert.deepEqual(
+                publish['testInstance/testBU']?.journey,
+                ['testExisting_journey_Multistep'],
+                'should have returned the journey key of the published journey'
+            );
+            // the requested version is published, not the latest one (3)
+            const publishUrls = testUtils
+                .getWriteRequests()
+                .map((call) => call.url)
+                .filter((url) => url.startsWith('/interaction/v1/interactions/publishAsync/'));
+            assert.deepEqual(
+                publishUrls,
+                [
+                    '/interaction/v1/interactions/publishAsync/0175b971-71a3-4d8e-98ac-48121f3fbf4f?versionNumber=1',
+                ],
+                'should have published version 1 of the journey'
+            );
+            // confirm event was downloaded by the re-retrieve
             assert.deepEqual(
                 await testUtils.getActualJson(
                     'DEAudience-2e3c73b6-48cc-2ec0-5522-48636e1a236e',
@@ -2801,11 +2846,11 @@ describe('type: journey', function () {
             );
             // THEN
             assert.equal(process.exitCode, 0, 'publish should not have thrown an error');
-            // retrieve result
+            // retrieve result: the journey key, not the id input
             assert.deepEqual(
                 publish['testInstance/testBU']?.journey,
-                ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f'],
-                'should have published the right journey'
+                ['testExisting_journey_Multistep'],
+                'should have returned the journey key of the published journey'
             );
 
             // get callouts
