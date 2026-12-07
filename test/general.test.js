@@ -2461,6 +2461,79 @@ describe('GENERAL', () => {
                 );
             });
 
+            it('build stops with a clean error if the template market does not exist', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+
+                const { result, messages } = await testUtils.runCapturing(['warn', 'error'], () =>
+                    handler.build(
+                        'testInstance/testBU',
+                        'ignored',
+                        { query: ['testExisting_query'] },
+                        ['notExistingMarket'],
+                        ['parent'],
+                        true
+                    )
+                );
+
+                // THEN
+                assert.equal(process.exitCode, 1, 'build should have signalled an error');
+                assert.equal(result, undefined, 'build should not return a result');
+                assert.deepEqual(messages, [
+                    "Could not find the market 'notExistingMarket' in your configuration file.",
+                ]);
+                assert.equal(
+                    testUtils.getAPIHistoryLength(),
+                    0,
+                    'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+                );
+            });
+
+            it('build keeps the error for an unknown market when called for a market list', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+
+                const { result, messages } = await testUtils.runCapturing(['warn', 'error'], () =>
+                    handler.build(
+                        'testInstance/testBU',
+                        undefined,
+                        { query: ['testExisting_query'] },
+                        ['notExistingMarket'],
+                        ['deployment-target'],
+                        true,
+                        undefined,
+                        'source-unknownMarket'
+                    )
+                );
+
+                // THEN
+                assert.equal(process.exitCode, 1, 'build should have signalled an error');
+                assert.equal(result, undefined, 'build should not return a result');
+                assert.deepEqual(messages, [
+                    "Could not find the market 'notExistingMarket' in your configuration file.",
+                ]);
+            });
+
+            it('build stops with a clean error if the template BU does not exist', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+
+                const { result, messages } = await testUtils.runCapturing(['warn', 'error'], () =>
+                    handler.build(
+                        'testInstance/notExistingBU',
+                        'ignored',
+                        { query: ['testExisting_query'] },
+                        ['testSourceMarket'],
+                        ['parent'],
+                        true
+                    )
+                );
+
+                // THEN
+                assert.equal(process.exitCode, 1, 'build should have signalled an error');
+                assert.equal(result, undefined, 'build should not return a result');
+                assert.deepEqual(messages, [
+                    "Business Unit 'notExistingBU' not found for credential 'testInstance'",
+                ]);
+            });
+
             it('skip build based on validation rule "filterPrefixByBu" with --fix without error', async () => {
                 const buName = 'testInstance/testBU';
                 const typeKeyCombo = {
