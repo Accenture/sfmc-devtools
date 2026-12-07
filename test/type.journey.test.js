@@ -3145,6 +3145,59 @@ describe('type: journey', function () {
                 ['testExisting_journey_Multistep'],
                 'should not have validated any journey'
             );
+            // without a version the latest version (3) is validated
+            const validateUrls = testUtils
+                .getWriteRequests()
+                .map((call) => call.url)
+                .filter((url) => url.startsWith('/interaction/v1/interactions/validateAsync/'));
+            assert.deepEqual(
+                validateUrls,
+                [
+                    '/interaction/v1/interactions/validateAsync/0175b971-71a3-4d8e-98ac-48121f3fbf4f?versionNumber=3',
+                ],
+                'should have validated the latest version of the journey'
+            );
+
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                3,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should validate a journey by key w/ version and return the journey key', async () => {
+            await testUtils.copyFile(
+                'interaction/v1/interactions/validateStatus/45f06c0a-3ed2-48b2-a6a8-b5119253f01c/get-response-success.json',
+                'interaction/v1/interactions/validateStatus/45f06c0a-3ed2-48b2-a6a8-b5119253f01c/get-response.json'
+            );
+            handler.setOptions({ skipStatusCheck: true });
+            // WHEN
+            const validate = await handler.validate(
+                'testInstance/testBU',
+                ['journey'],
+                ['testExisting_journey_Multistep/1']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'validate should not have thrown an error');
+            // retrieve result: the journey key, not the key/version input
+            assert.deepEqual(
+                validate['testInstance/testBU']?.journey,
+                ['testExisting_journey_Multistep'],
+                'should have returned the journey key of the validated journey'
+            );
+            // the requested version is validated, not the latest one (3)
+            const validateUrls = testUtils
+                .getWriteRequests()
+                .map((call) => call.url)
+                .filter((url) => url.startsWith('/interaction/v1/interactions/validateAsync/'));
+            assert.deepEqual(
+                validateUrls,
+                [
+                    '/interaction/v1/interactions/validateAsync/0175b971-71a3-4d8e-98ac-48121f3fbf4f?versionNumber=1',
+                ],
+                'should have validated version 1 of the journey'
+            );
 
             assert.equal(
                 testUtils.getAPIHistoryLength(),
