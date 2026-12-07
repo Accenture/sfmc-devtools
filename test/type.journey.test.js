@@ -18,6 +18,10 @@ const mobileIdAccess =
     /** @type {{_findMobileMessageIdInCache(id: string): string | undefined, _resolveMobileMessageId(id: string): Promise.<string>}} */ (
         /** @type {unknown} */ (Journey)
     );
+const parseKeyInputAccess =
+    /** @type {{_parseKeyInput(input: string): {key: string, objectId: string, version: string}}} */ (
+        /** @type {unknown} */ (Journey)
+    );
 import * as testUtils from './utils.js';
 chai.use(chaiFiles);
 
@@ -65,6 +69,62 @@ describe('type: journey', function () {
 
     afterEach(() => {
         testUtils.mockReset();
+    });
+
+    describe('Parse key input ================', () => {
+        const id = '0175b971-71a3-4d8e-98ac-48121f3fbf4f';
+        const cases = [
+            {
+                label: 'key',
+                input: 'myKey',
+                expected: { key: 'myKey', objectId: undefined, version: undefined },
+            },
+            {
+                label: 'key/version',
+                input: 'myKey/2',
+                expected: { key: 'myKey', objectId: undefined, version: '2' },
+            },
+            {
+                label: 'key/*',
+                input: 'myKey/*',
+                expected: { key: 'myKey', objectId: undefined, version: '*' },
+            },
+            {
+                label: 'id:',
+                input: `id:${id}`,
+                expected: { key: undefined, objectId: id, version: undefined },
+            },
+            {
+                label: 'id:/version',
+                input: `id:${id}/3`,
+                expected: { key: undefined, objectId: id, version: '3' },
+            },
+            {
+                label: '%23',
+                input: `%23${id}`,
+                expected: { key: undefined, objectId: id, version: undefined },
+            },
+            {
+                label: '%23/version',
+                input: `%23${id}/3`,
+                expected: { key: undefined, objectId: id, version: '3' },
+            },
+            {
+                label: 'id:%23',
+                input: `id:%23${id}`,
+                expected: { key: undefined, objectId: id, version: undefined },
+            },
+            {
+                label: 'id:%23/version',
+                input: `id:%23${id}/3`,
+                expected: { key: undefined, objectId: id, version: '3' },
+            },
+        ];
+        for (const { label, input, expected } of cases) {
+            it(`Should parse ${label} input`, () => {
+                assert.deepStrictEqual(parseKeyInputAccess._parseKeyInput(input), expected);
+            });
+        }
     });
 
     describe('Retrieve ================', () => {
