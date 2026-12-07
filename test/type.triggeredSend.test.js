@@ -207,6 +207,30 @@ describe('type: triggeredSend', () => {
             assert.equal(isDeleted, true, 'should have deleted the item');
             return;
         });
+
+        it('Should delete a duplicated key only once', async () => {
+            // GIVEN the requests needed to delete one key
+            await handler.deleteByKey('testInstance/testBU', {
+                triggeredSend: ['testExisting_triggeredSend'],
+            });
+            const singleKeyRequests = testUtils.getAPIHistoryLength();
+            testUtils.mockReset();
+            testUtils.mockSetup();
+            // WHEN the same key is given twice (as -m triggeredSend:A -m triggeredSend:A would)
+            const isDeleted = await handler.deleteByKey('testInstance/testBU', {
+                triggeredSend: ['testExisting_triggeredSend', 'testExisting_triggeredSend'],
+            });
+            // THEN
+            assert.equal(process.exitCode, 0, 'delete should not have thrown an error');
+            assert.equal(isDeleted, true, 'should have deleted the item');
+            assert.isAbove(singleKeyRequests, 0, 'deleting one key should send requests');
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                singleKeyRequests,
+                'a duplicated key must not be deleted twice. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
     });
 
     describe('Refresh ================', () => {
@@ -256,6 +280,48 @@ describe('type: triggeredSend', () => {
                 testUtils.getAPIHistoryLength(),
                 4,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should refresh a duplicated triggeredSend key only once', async () => {
+            // WHEN the same key is given twice (as -m triggeredSend:A -m triggeredSend:A would)
+            const replace = await handler.refresh('testInstance/testBU', {
+                triggeredSend: ['testExisting_triggeredSend', 'testExisting_triggeredSend'],
+            });
+            // THEN
+            assert.equal(process.exitCode, 0, 'refresh should not have thrown an error');
+            assert.deepEqual(
+                replace['testInstance/testBU'].triggeredSend,
+                ['testExisting_triggeredSend'],
+                'should have refreshed the triggeredSend only once'
+            );
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                4,
+                'same number of requests as for a single key expected. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should refresh a duplicated triggeredSend key only once (legacy TYPE KEY form)', async () => {
+            // WHEN the same type and key are given twice in the comma-separated form
+            const replace = await handler.refresh(
+                'testInstance/testBU',
+                ['triggeredSend', 'triggeredSend'],
+                ['testExisting_triggeredSend', 'testExisting_triggeredSend']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'refresh should not have thrown an error');
+            assert.deepEqual(
+                replace['testInstance/testBU'].triggeredSend,
+                ['testExisting_triggeredSend'],
+                'should have refreshed the triggeredSend only once'
+            );
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                4,
+                'same number of requests as for a single key expected. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
         });

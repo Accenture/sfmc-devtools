@@ -92,6 +92,20 @@ export namespace Util {
      */
     export function checkAndPrepareTypeKeyCombo(selectedTypes: string | TypeKeyCombo, keyArr?: string[], commandName?: string): TypeKeyCombo | undefined;
     /**
+     * removes repeated types and keys from a type/key selection so that every item is only processed once.
+     * The first occurrence wins and the order is kept. The input is not changed.
+     *
+     * @template {string | string[] | TypeKeyCombo | undefined | null} T
+     * @template {string | string[] | undefined | null} K
+     * @param {T} selectedTypes a type, a list of types or a TypeKeyCombo
+     * @param {K} [keys] key or list of keys that applies to all types in selectedTypes
+     * @returns {{selectedTypes: T, keys: K}} the same selection without duplicates
+     */
+    export function uniqueTypeKeys<T extends string | string[] | TypeKeyCombo | undefined | null, K extends string | string[] | undefined | null>(selectedTypes: T, keys?: K): {
+        selectedTypes: T;
+        keys: K;
+    };
+    /**
      * used to ensure the program tells surrounding software that an unrecoverable error occured
      *
      * @returns {void}
