@@ -65,9 +65,36 @@ describe('type: folder', () => {
                 'dataFolder/retrieve-QAA-response.xml'
             );
 
-            const deployed = await handler.deploy('testInstance/testBU', ['folder']);
+            const infos = [];
+            const warnings = [];
+            const originalInfo = Util.logger.info;
+            const originalWarn = Util.logger.warn;
+            Util.logger.info = (message) => {
+                infos.push(String(message));
+                return originalInfo.call(Util.logger, message);
+            };
+            Util.logger.warn = (message) => {
+                warnings.push(String(message));
+                return originalWarn.call(Util.logger, message);
+            };
+            let deployed;
+            try {
+                deployed = await handler.deploy('testInstance/testBU', ['folder']);
+            } finally {
+                Util.logger.info = originalInfo;
+                Util.logger.warn = originalWarn;
+            }
             // THEN
             assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            // the note on how existing folders are matched is information, not a warning
+            const matchNote =
+                ' - Folders are recognized for updates based on their CustomerKey or, if that is not given, their folder-path.';
+            assert.include(infos, matchNote, 'folder-matching note should be logged as info');
+            assert.notInclude(
+                warnings,
+                matchNote,
+                'folder-matching note should not be logged as warning'
+            );
             // get results from cache
             const cached = cache.getCache();
             assert.equal(
