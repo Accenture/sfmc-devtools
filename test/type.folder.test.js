@@ -166,6 +166,38 @@ describe('type: folder', () => {
             return;
         });
 
+        for (const [title, fixture] of [
+            ['an unchanged existing folder', 'folder-deploy-unchanged'],
+            ['an existing folder that differs only in Description', 'folder-deploy-description'],
+        ]) {
+            it(`Should skip ${title} without an Update call`, async () => {
+                // prepare
+                testUtils.copyToDeploy(fixture, 'folder');
+
+                const deployed = await handler.deploy('testInstance/testBU', ['folder']);
+                // THEN
+                assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+                assert.deepEqual(
+                    deployed['testInstance/testBU']?.folder
+                        ? Object.keys(deployed['testInstance/testBU'].folder)
+                        : [],
+                    [],
+                    'folder should not be counted as deployed'
+                );
+                assert.deepEqual(
+                    testUtils.getSoapCallouts('Update', 'DataFolder'),
+                    [],
+                    'no folder update expected'
+                );
+                assert.deepEqual(
+                    testUtils.getSoapCallouts('Create', 'DataFolder'),
+                    [],
+                    'no folder create expected'
+                );
+                return;
+            });
+        }
+
         it('Should not call any API when updating journey, automation or triggered send journeybuilder folders', async () => {
             for (const ContentType of ['journey', 'automations', 'triggered_send_journeybuilder']) {
                 const result = await Folder.update({
