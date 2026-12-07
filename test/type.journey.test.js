@@ -2664,13 +2664,21 @@ describe('type: journey', function () {
         it('Should publish a journey by id w/ version', async () => {
             handler.setOptions({ skipStatusCheck: true });
             // WHEN
-            const publish = await handler.publish(
-                'testInstance/testBU',
-                ['journey'],
-                ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+            const { result: publish, messages: warns } = await testUtils.runCapturing('warn', () =>
+                handler.publish(
+                    'testInstance/testBU',
+                    ['journey'],
+                    ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+                )
             );
             // THEN
             assert.equal(process.exitCode, 0, 'publish should not have thrown an error');
+            // the skipStatusCheck warning names the resolved journey instead of the lookup id
+            assert.include(
+                warns,
+                ' - Skipping status check for publishing journey testExisting_journey_Multistep (testExisting_journey_Multistep/1) due to --skipStatusCheck flag',
+                'skipStatusCheck warning should show name, key and version of the journey'
+            );
             // retrieve result
             assert.deepEqual(
                 publish['testInstance/testBU']?.journey,
@@ -2702,6 +2710,83 @@ describe('type: journey', function () {
                 testUtils.getAPIHistoryLength(),
                 33,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should not publish a multi-step journey by id w/ version that is already published and name it by key and name', async () => {
+            testUtils.mockRESTError(
+                '/interaction/v1/interactions/publishAsync/',
+                400,
+                { message: 'Cannot publish interaction in Published status.' },
+                'post'
+            );
+            handler.setOptions({ skipStatusCheck: true });
+            // WHEN
+            const { result: publish, messages: infos } = await testUtils.runCapturing('info', () =>
+                handler.publish(
+                    'testInstance/testBU',
+                    ['journey'],
+                    ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+                )
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'publish should not have thrown an error');
+            assert.deepEqual(
+                publish['testInstance/testBU']?.journey,
+                [],
+                'should not have published any journey'
+            );
+            // the message names the resolved journey instead of repeating the lookup id and version
+            const publishedMessage = infos.find((message) =>
+                message.includes('is already published.')
+            );
+            assert.equal(
+                publishedMessage,
+                ' - journey testExisting_journey_Multistep (testExisting_journey_Multistep/1) is already published.',
+                'already-published message should show name, key and version of the journey'
+            );
+            assert.notInclude(
+                publishedMessage,
+                '0175b971-71a3-4d8e-98ac-48121f3fbf4f',
+                'already-published message should not show the journey id'
+            );
+            assert.notInclude(publishedMessage, '/1/1', 'version should not be doubled');
+            return;
+        });
+
+        it('Should name a multi-step journey by key and name if publishing it by id w/ version fails', async () => {
+            testUtils.mockRESTError(
+                '/interaction/v1/interactions/publishAsync/',
+                400,
+                { message: 'Some unexpected error' },
+                'post'
+            );
+            handler.setOptions({ skipStatusCheck: true });
+            // WHEN
+            const { result: publish, messages: errors } = await testUtils.runCapturing(
+                'error',
+                () =>
+                    handler.publish(
+                        'testInstance/testBU',
+                        ['journey'],
+                        ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+                    )
+            );
+            // THEN
+            assert.deepEqual(
+                publish['testInstance/testBU']?.journey,
+                [],
+                'should not have published any journey'
+            );
+            assert.include(
+                errors,
+                'Failed to publish journey testExisting_journey_Multistep (testExisting_journey_Multistep): Some unexpected error',
+                'failure message should show name and key of the journey'
+            );
+            assert.isFalse(
+                errors.some((message) => message.includes('0175b971-71a3-4d8e-98ac-48121f3fbf4f')),
+                'failure message should not show the journey id'
             );
             return;
         });
