@@ -106,10 +106,10 @@ describe('type: filter', () => {
                 await testUtils.getExpectedJson('9999999', 'filter', 'patch'),
                 'returned existing-JSON was not equal expected for update filter'
             );
-            // check number of API calls
+            // check number of API calls (the unchanged on-the-fly folder is skipped without an update call)
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                18,
+                17,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
