@@ -2099,6 +2099,92 @@ describe('type: journey', function () {
             }
         });
 
+        it('Should know the email dedupe and push configurationArguments fields when templating', async () => {
+            await handler.retrieve(
+                'testInstance/testBU',
+                ['journey'],
+                ['testExisting_journey_Push']
+            );
+            const journeyPath =
+                'retrieve/testInstance/testBU/journey/testExisting_journey_Push.journey-meta.json';
+            const journey = await fs.readJson(journeyPath);
+            const pushArguments = journey.activities.find(
+                (activity) => activity.type === 'PUSHNOTIFICATIONACTIVITY'
+            ).configurationArguments;
+            // the definition is per path, so the email dedupe fields can be checked on the same activity
+            pushArguments.dedupeEnabled = true;
+            pushArguments.dedupeWindowMinutes = 60;
+            pushArguments.keys = String.raw`[{"key":"k1","value":"%%=AttributeValue(\"k1\")=%%"}]`;
+            await fs.writeJson(journeyPath, journey);
+            const fields = [
+                'dedupeEnabled',
+                'dedupeWindowMinutes',
+                'name',
+                'mobilePushReportingName',
+                'campaignId',
+                'templateType',
+                'startDate',
+                'endDate',
+                'scheduledTimezone',
+                'scheduledTzOffset',
+                'sendWindowStartTime',
+                'sendWindowEndTime',
+                'sendWindowTimeZone',
+                'sendAudienceMode',
+                'iosBadge',
+                'sound',
+                'keys',
+                'interactiveNotification',
+                'isPushCopyToInbox',
+                'pushCopyToInboxScheduledTimezone',
+                'pushCopyToInboxScheduledTzOffset',
+                'jbWaitUntilEventKey',
+                'followedByWaitUntil',
+                'engagementCriteria',
+            ];
+            assert.containsAllKeys(pushArguments, fields);
+
+            const unknownFields = [];
+            const originalVerbose = Util.logger.verbose;
+            /**
+             * Captures the "not in metadata info" messages while preserving logger behavior.
+             *
+             * @param {unknown} message logger message
+             * @returns {import('winston').Logger} logger instance
+             */
+            Util.logger.verbose = function (message) {
+                if (typeof message === 'string' && message.includes('not in metadata info')) {
+                    unknownFields.push(message);
+                }
+                return originalVerbose.call(Util.logger, message);
+            };
+            try {
+                await handler.buildTemplate(
+                    'testInstance/testBU',
+                    'journey',
+                    ['testExisting_journey_Push'],
+                    ['testSourceMarket']
+                );
+            } finally {
+                Util.logger.verbose = originalVerbose;
+            }
+            assert.equal(process.exitCode, 0, 'buildTemplate should not have thrown an error');
+            const reported = fields.filter((field) =>
+                unknownFields.some((message) =>
+                    message.includes(`activities[].configurationArguments.${field} `)
+                )
+            );
+            assert.deepEqual(reported, [], 'fields should be in the journey definition');
+
+            const templated = /** @type {ReturnType<JSON['parse']>} */ (
+                await testUtils.getActualTemplateJson('testExisting_journey_Push', 'journey')
+            ).activities.find(
+                (activity) => activity.type === 'PUSHNOTIFICATIONACTIVITY'
+            ).configurationArguments;
+            assert.equal(templated.keys, pushArguments.keys, 'keys should be kept as is');
+            assert.containsAllKeys(templated, fields);
+        });
+
         it('Should only follow mobile references of activities without an asset with --dependencies', () => {
             const journey = {
                 activities: [
