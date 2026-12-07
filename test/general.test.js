@@ -11,7 +11,34 @@ import Asset from '../lib/metadataTypes/Asset.js';
 import File from '../lib/util/file.js';
 import fs from 'fs-extra';
 import config from '../lib/util/config.js';
+import DevOps from '../lib/util/devops.js';
 chai.use(chaiFiles);
+
+/**
+ * returns a copy of the config with two source market lists for the same BU
+ *
+ * @param {import('../types/mcdev.d.js').Mcdevrc} properties mcdev config
+ * @returns {import('../types/mcdev.d.js').Mcdevrc} config copy
+ */
+function twoSourceMarketLists(properties) {
+    const localProperties = structuredClone(properties);
+    localProperties.marketList['source-noMatch'] = {
+        'testInstance/testBU': 'testSourceMarket',
+        filter: { include: { key: { '*': ['%_noMatch'] } } },
+    };
+    localProperties.marketList['source-match'] = {
+        'testInstance/testBU': 'testSourceMarket',
+        filter: {
+            include: { key: { query: ['testExisting_%'] } },
+            exclude: { key: { '*': ['%_skip', '%_old'] } },
+        },
+    };
+    localProperties.options.deployment.sourceTargetMapping = {
+        'source-noMatch': 'deployment-target',
+        'source-match': 'deployment-target',
+    };
+    return localProperties;
+}
 
 describe('GENERAL', () => {
     beforeEach(() => {
@@ -2545,6 +2572,63 @@ describe('GENERAL', () => {
                     testUtils.getAPIHistoryLength() - expectedApiCallsRetrieve,
                     0,
                     'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+                );
+            });
+        });
+
+        describe('createDeltaPkg with several market lists ~~~', () => {
+            it('names market list and filters and keeps exit code 0 if one market list builds nothing', async () => {
+                await handler.retrieve('testInstance/testBU', ['query']);
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const properties = twoSourceMarketLists(await config.getProperties());
+                const diffArr = /** @type {import('../types/mcdev.d.js').DeltaPkgItem[]} */ ([
+                    {
+                        _credential: 'testInstance',
+                        _businessUnit: 'testBU',
+                        type: 'query',
+                        name: 'testExisting_query',
+                        externalKey: 'testExisting_query',
+                        gitAction: 'add/update',
+                    },
+                ]);
+
+                const { result, messages } = await testUtils.runCapturing(
+                    ['info', 'warn', 'error'],
+                    () => {
+                        Util.startLogger();
+                        return DevOps.buildDeltaDefinitions(properties, 'main', diffArr);
+                    }
+                );
+
+                assert.equal(process.exitCode, 0, 'createDeltaPkg should not have thrown an error');
+                assert.lengthOf(/** @type {object[]} */ (result), 2);
+                assert.includeMembers(messages, [
+                    'Source market list "source-noMatch" (testInstance/testBU → testSourceMarket) → target market list "deployment-target"',
+                    'include-key-filter: *: %_noMatch',
+                    'No templates created for market list "source-noMatch" (all items filtered or no changes). Skipping build.',
+                    'Source market list "source-match" (testInstance/testBU → testSourceMarket) → target market list "deployment-target"',
+                    'exclude-key-filter: *: %_skip, %_old',
+                    'include-key-filter: query: testExisting_%',
+                    'Templated 1 items for market list "source-match"',
+                ]);
+                expect(await testUtils.getActualDeployFile('testExisting_query', 'query', 'json'))
+                    .to.exist;
+            });
+
+            it('warns without exit code 1 if no market list has changes', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const properties = twoSourceMarketLists(await config.getProperties());
+
+                const { result, messages } = await testUtils.runCapturing(['warn', 'error'], () => {
+                    Util.startLogger();
+                    return DevOps.buildDeltaDefinitions(properties, 'main', []);
+                });
+
+                assert.equal(process.exitCode, 0, 'createDeltaPkg should not have thrown an error');
+                assert.deepEqual(result, []);
+                assert.include(
+                    messages,
+                    '- ⚠️ No Templates or Deploy Definitions created. Check if you expected no changes.'
                 );
             });
         });

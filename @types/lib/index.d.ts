@@ -277,9 +277,10 @@ export default class Mcdev {
      * @param {string[]} marketDefinition market localizations
      * @param {boolean} [bulk] runs buildDefinitionBulk instead of buildDefinition; requires marketList to be defined and given via marketDefinition
      * @param {BuildFilter} [filter] market list specific filter for buildTemplate
+     * @param {string} [marketListName] name of the source market list when called via createDeltaPkg; used in log messages and turns "no templates created" into a warning
      * @returns {Promise.<MultiMetadataTypeList | object>} response from buildDefinition
      */
-    static build(businessUnitTemplate: string, businessUnitDefinition: string, typeKeyCombo: TypeKeyCombo, marketTemplate: string[], marketDefinition: string[], bulk?: boolean, filter?: BuildFilter): Promise<MultiMetadataTypeList | object>;
+    static build(businessUnitTemplate: string, businessUnitDefinition: string, typeKeyCombo: TypeKeyCombo, marketTemplate: string[], marketDefinition: string[], bulk?: boolean, filter?: BuildFilter, marketListName?: string): Promise<MultiMetadataTypeList | object>;
     /**
      * Build a template based on a list of metadata files in the retrieve folder.
      *
@@ -288,9 +289,10 @@ export default class Mcdev {
      * @param {string[] | undefined} keyArr customerkey of the metadata
      * @param {string[]} marketArr market localizations
      * @param {BuildFilter} [filter] market list specific filter
+     * @param {string} [marketListName] name of the source market list, only used for logging
      * @returns {Promise.<MultiMetadataTypeList>} -
      */
-    static buildTemplate(businessUnit: string, selectedTypes: string | TypeKeyCombo, keyArr: string[] | undefined, marketArr: string[], filter?: BuildFilter): Promise<MultiMetadataTypeList>;
+    static buildTemplate(businessUnit: string, selectedTypes: string | TypeKeyCombo, keyArr: string[] | undefined, marketArr: string[], filter?: BuildFilter, marketListName?: string): Promise<MultiMetadataTypeList>;
     /**
      * helper for {@link buildTemplate} to apply include/exclude key filters
      *

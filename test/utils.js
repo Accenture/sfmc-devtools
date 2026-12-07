@@ -508,7 +508,7 @@ export async function deleteCapturing(level, type, key) {
  * runs a handler command while capturing the given log level.
  * handler commands restart the logger, hence the capture is re-applied after every Util.startLogger call
  *
- * @param {'info'|'warn'|'error'} level logger method to capture
+ * @param {'info'|'warn'|'error'|('info'|'warn'|'error')[]} level logger method(s) to capture
  * @param {function(): Promise.<object|boolean>} run handler command
  * @returns {Promise.<{result: object|boolean, messages: string[]}>} command result and captured messages
  */
@@ -516,12 +516,15 @@ export async function runCapturing(level, run) {
     const messages = [];
     const originalStartLogger = Util.startLogger;
     const capture = () => {
-        const original = Util.logger[level];
-        Util.logger[level] = (message) => {
-            messages.push(String(message));
-            return original.call(Util.logger, message);
-        };
-        if (level === 'error') {
+        for (const lvl of [level].flat()) {
+            const original = Util.logger[lvl];
+            Util.logger[lvl] = (message) => {
+                messages.push(String(message));
+                return original.call(Util.logger, message);
+            };
+            if (lvl !== 'error') {
+                continue;
+            }
             // errorStack logs via winston directly and hence bypasses Util.logger.error
             const originalErrorStack = Util.logger.errorStack;
             Util.logger.errorStack = (ex, message) => {
