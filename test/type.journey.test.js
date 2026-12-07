@@ -2794,6 +2794,53 @@ describe('type: journey', function () {
             return;
         });
 
+        it('Should not validate a transactional journey by id w/ version and name it by key and name', async () => {
+            handler.setOptions({ skipStatusCheck: true });
+            const infos = [];
+            const originalInfo = Util.logger.info;
+            Util.logger.info = (message) => {
+                infos.push(String(message));
+                return originalInfo.call(Util.logger, message);
+            };
+            // WHEN
+            let validate;
+            try {
+                validate = await handler.validate(
+                    'testInstance/testBU',
+                    ['journey'],
+                    ['id:d4a900fe-3a8f-4cc5-9a49-81286e3e2cd2/1']
+                );
+            } finally {
+                Util.logger.info = originalInfo;
+            }
+            // THEN
+            assert.equal(process.exitCode, 0, 'validate should not have thrown an error');
+            assert.deepEqual(
+                validate['testInstance/testBU']?.journey,
+                [],
+                'should not have validated any journey'
+            );
+            // the skip message names the resolved journey instead of repeating the lookup id
+            const skipMessage = infos.find((message) => message.includes('☇ skipping journey'));
+            assert.include(
+                skipMessage,
+                'skipping journey testExisting_temail_notPublished (testExisting_temail_notPublished): type Transactional not supported yet by validate method',
+                'skip message should show name and key of the journey'
+            );
+            assert.notInclude(
+                skipMessage,
+                'd4a900fe-3a8f-4cc5-9a49-81286e3e2cd2',
+                'skip message should not show the journey id'
+            );
+
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                1,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
         it('Should validate a multi-step journey but not the transactional journey by key', async () => {
             await testUtils.copyFile(
                 'interaction/v1/interactions/validateStatus/45f06c0a-3ed2-48b2-a6a8-b5119253f01c/get-response-success.json',
