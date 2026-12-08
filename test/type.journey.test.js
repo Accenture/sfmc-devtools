@@ -980,7 +980,67 @@ describe('type: journey', function () {
         describe('published or paused transactional journey ================', () => {
             const definitionId = { definitionId: 'dsfdsafdsa-922c-4568-85a5-e5cc77efc3be' };
 
-            it('Should skip a published transactional journey with an error if neither --refresh nor --publish is set', async () => {
+            it('Should skip an unchanged published transactional journey with an info message if neither --refresh nor --publish is set', async () => {
+                // WHEN
+                const { result: deploy, messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'unchanged journey should not have thrown an error'
+                );
+                assert.deepEqual(
+                    Object.keys(deploy['testInstance/testBU']?.journey || {}),
+                    [],
+                    'journey should not have been deployed'
+                );
+                assert.include(
+                    messages,
+                    ' ☇ skipping journey testExisting_temail: no changes to the journey or its transactionalEmail'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            it('Should only warn about name, description and folder changes of a published transactional journey if neither --refresh nor --publish is set', async () => {
+                // GIVEN only the name was changed
+                await editTemailDeployFile((journey) => {
+                    journey.name = 'new name';
+                });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'skipped name change should not have thrown an error'
+                );
+                assert.include(
+                    messages,
+                    ' ☇ skipping journey testExisting_temail: no changes to its transactionalEmail'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            it('Should skip a published transactional journey with an error if its transactionalEmail changes and neither --refresh nor --publish is set', async () => {
+                // GIVEN the email of the journey was changed
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                        'testExisting_asset_templatebasedemail';
+                });
                 // WHEN
                 const { result: deploy, messages } = await testUtils.runCapturing('error', () =>
                     handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
