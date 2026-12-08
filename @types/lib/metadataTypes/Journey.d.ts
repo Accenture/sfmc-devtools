@@ -25,6 +25,23 @@ declare class Journey extends MetadataType {
      */
     static _deletedWithTransactionalEmail: Map<string, string>;
     /**
+     * journey key => transactionalEmail update prepared during deploy for a Published or Paused transactional journey; run after the upsert (see {@link Journey.deploy})
+     *
+     * @type {Object.<string, {status: string, transactionalEmailKey: string, changes: {field: string, before: string|boolean|string[], after: string|boolean|string[]}[], patch: object}>}
+     */
+    static _liveTransactionalUpdates: {
+        [x: string]: {
+            status: string;
+            transactionalEmailKey: string;
+            changes: {
+                field: string;
+                before: string | boolean | string[];
+                after: string | boolean | string[];
+            }[];
+            patch: object;
+        };
+    };
+    /**
      * splits the journey input of the user into key or id and the optional version.
      * Accepts `<key>`, `<key>/<version>`, `id:<id>`, `id:<id>/<version>` and the `%23`-prefixed id copied from the journey URL (with or without `id:`).
      * Journey keys cannot contain a forward-slash, hence everything after the first one is the version.
@@ -137,6 +154,41 @@ declare class Journey extends MetadataType {
      * @returns {Promise.<MetadataTypeItem>} metadata object
      */
     static preDeployTasks(metadata: MetadataTypeItem): Promise<MetadataTypeItem>;
+    /**
+     * helper for {@link Journey.preDeployTasks}: checks a deploy of a transactional journey that is Published or Paused on the BU and prepares the update of its transactionalEmail.
+     * The journey itself is never updated. Throws if the item has to be skipped.
+     *
+     * @private
+     * @param {MetadataTypeItem} metadata journey from the deploy folder (after the folder was resolved)
+     * @param {MetadataTypeItem} cachedVersion journey on the BU
+     * @returns {void}
+     */
+    private static _prepareLiveTransactionalUpdate;
+    /**
+     * helper for {@link Journey._prepareLiveTransactionalUpdate}
+     *
+     * @private
+     * @param {string|string[]} value list of email addresses as array or separated by semicolon
+     * @returns {string[]} list of email addresses
+     */
+    private static _toAddressList;
+    /**
+     * helper for {@link Journey._prepareLiveTransactionalUpdate} that copies the fields of a transactionalEmail object (subscriptions, options) that its update accepts
+     *
+     * @private
+     * @param {string} area name of the object in the transactionalEmail
+     * @param {object} [values] object of the transactionalEmail on the BU
+     * @returns {object} copy without fields the update refuses
+     */
+    private static _getUpdateableFields;
+    /**
+     * helper for {@link Journey.deploy}: updates the transactionalEmails of the Published or Paused transactional journeys prepared during this deploy.
+     * Published journeys are paused before and resumed after the update, as Journey Builder does it; Paused journeys stay paused.
+     *
+     * @private
+     * @returns {Promise.<void>} -
+     */
+    private static _runLiveTransactionalUpdates;
     /**
      * helper for {@link Journey.preDeployTasks}
      *
