@@ -291,6 +291,39 @@ describe('type: journey', function () {
             return;
         });
 
+        it('Should retrieve a Multistep journey with key/version and store it under the plain key', async () => {
+            // WHEN
+            const retrieved = await handler.retrieve(
+                'testInstance/testBU',
+                ['journey'],
+                ['testExisting_journey_Multistep/1']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.deepEqual(
+                Object.keys(retrieved['testInstance/testBU'].journey),
+                ['testExisting_journey_Multistep'],
+                'the journey should be returned under its plain key'
+            );
+            const journeyGets = testUtils
+                .getAPIHistory()
+                .get.map((call) => call.url)
+                .filter((url) => url.startsWith('/interaction/v1/interactions/key:'));
+            assert.deepEqual(
+                journeyGets,
+                [
+                    '/interaction/v1/interactions/key:testExisting_journey_Multistep?extras=activities&versionNumber=1',
+                ],
+                'the version should be sent as versionNumber, not as part of the key'
+            );
+            assert.deepEqual(
+                await testUtils.getActualJson('testExisting_journey_Multistep', 'journey'),
+                await testUtils.getExpectedJson('9999999', 'journey', 'get-multistep'),
+                'returned JSON was not equal expected'
+            );
+            return;
+        });
+
         for (const { field, triggeredSendReference } of [
             { field: 'ObjectID', triggeredSendReference: { id: 'missingId', key: 'missingKey' } },
             { field: 'CustomerKey', triggeredSendReference: { key: 'missingKey' } },
