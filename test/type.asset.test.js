@@ -325,6 +325,34 @@ describe('type: asset', () => {
             return;
         });
 
+        it('Should log the asset subtypes once per caching step while retrieving asset-webstudio', async () => {
+            // WHEN
+            const { messages: infos } = await testUtils.runCapturing('info', () =>
+                handler.retrieve('testInstance/testBU', ['asset-webstudio'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            const cachingHeaders = infos
+                .map((message, index) => ({ message, index }))
+                .filter(({ message }) =>
+                    /Caching dependent Metadata: (shared )?asset$/.test(message)
+                );
+            assert.isNotEmpty(cachingHeaders, 'asset caching should be logged');
+            for (const { message, index } of cachingHeaders) {
+                assert.match(
+                    infos[index + 1],
+                    / - Subtypes?: /,
+                    `subtypes should be logged right after "${message.trim()}"`
+                );
+                assert.notMatch(
+                    infos[index + 2],
+                    / - Subtypes?: /,
+                    `subtypes should be logged only once after "${message.trim()}"`
+                );
+            }
+            return;
+        });
+
         it('Should retrieve an asset by key and overwrite conflict-marked JSON', async () => {
             const basePath = './retrieve/testInstance/testBU/asset/block';
             await File.writeToFile(

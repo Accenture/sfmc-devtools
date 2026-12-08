@@ -41,6 +41,28 @@ describe('type: transactionalEmail', () => {
             );
             return;
         });
+
+        it('Should log the asset subtypes only once while caching dependent assets', async () => {
+            // WHEN
+            const { messages: infos } = await testUtils.runCapturing('info', () =>
+                handler.retrieve('testInstance/testBU', ['transactionalEmail'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            const headerIndex = infos.indexOf('Caching dependent Metadata: asset');
+            assert.isAtLeast(headerIndex, 0, 'asset caching header should be logged');
+            assert.match(
+                infos[headerIndex + 1],
+                / - Subtypes?: /,
+                'subtypes should be logged right after the caching header'
+            );
+            assert.notMatch(
+                infos[headerIndex + 2],
+                / - Subtypes?: /,
+                'asset subtypes should be logged only once'
+            );
+            return;
+        });
     });
 
     describe('Deploy ================', () => {
