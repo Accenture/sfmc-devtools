@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mock } from 'node:test';
-import '../lib/index.js';
+import Mcdev from '../lib/index.js';
+import config from '../lib/util/config.js';
+import File from '../lib/util/file.js';
 import DataExtension from '../lib/metadataTypes/DataExtension.js';
 import AttributeSet from '../lib/metadataTypes/AttributeSet.js';
 import auth from '../lib/util/auth.js';
@@ -159,5 +161,46 @@ describe('noninteractive shared Data Extension BU selection', () => {
             /--fixShared requires explicit child BU names/
         );
         assert.deepEqual(selected, []);
+    });
+});
+
+/**
+ * @param {object} options Util.OPTIONS
+ * @param {object | null} skipInteraction Util.skipInteraction
+ * @returns {Promise.<boolean>} purge value at the time buildDefinition runs
+ */
+async function runBuild(options, skipInteraction) {
+    Util.OPTIONS = options;
+    Util.skipInteraction = skipInteraction;
+    await Mcdev.build('c/a', 'c/b', { query: ['k'] }, ['m1'], ['m2']);
+    return Util.OPTIONS.purge;
+}
+
+describe('noninteractive build purge default', () => {
+    let original;
+
+    beforeEach(() => {
+        original = { options: Util.OPTIONS, skipInteraction: Util.skipInteraction };
+        mock.method(config, 'getProperties', async () => ({ directories: { template: 't/' } }));
+        mock.method(Mcdev, 'buildTemplate', async () => ({ query: { k: {} } }));
+        mock.method(Mcdev, 'buildDefinition', async () => ({}));
+        mock.method(File, 'remove', async () => true);
+        mock.method(Util.logger, 'info', () => Util.logger);
+    });
+
+    afterEach(() => {
+        mock.restoreAll();
+        Util.OPTIONS = original.options;
+        Util.skipInteraction = original.skipInteraction;
+    });
+
+    it('defaults purge to true without prompting when skipInteraction is set via Util', async () => {
+        assert.equal(await runBuild({}, true), true);
+    });
+    it('defaults purge to true without prompting when skipInteraction is in the options', async () => {
+        assert.equal(await runBuild({ skipInteraction: true }, null), true);
+    });
+    it('keeps an explicit purge=false with skipInteraction', async () => {
+        assert.equal(await runBuild({ skipInteraction: true, purge: false }, true), false);
     });
 });
