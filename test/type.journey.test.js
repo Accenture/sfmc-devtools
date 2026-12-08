@@ -59,6 +59,36 @@ function assertSuggestionsLoggedAsGrayInfo(infos, warns) {
     );
 }
 
+/**
+ * journey cache with two multi-step journeys whose latest version (5) differs from the versions passed in
+ *
+ * @param {string} status status of the latest version
+ * @returns {import('../types/mcdev.d.js').MetadataTypeMapObj} journey cache
+ */
+function getJourneyCache(status) {
+    return {
+        type: 'journey',
+        metadata: {
+            keyA: {
+                id: 'id-A',
+                key: 'keyA',
+                name: 'Journey A',
+                version: 5,
+                status,
+                definitionType: 'Multistep',
+            },
+            keyB: {
+                id: 'id-B',
+                key: 'keyB',
+                name: 'Journey B',
+                version: 5,
+                status,
+                definitionType: 'Multistep',
+            },
+        },
+    };
+}
+
 describe('type: journey', function () {
     // file-system heavy suite: keep it green on slow/loaded machines
     this.timeout(30_000);
@@ -3622,6 +3652,125 @@ describe('type: journey', function () {
             );
 
             return;
+        });
+    });
+
+    describe('Several keys with different versions in one call ================', () => {
+        /** @type {{client: typeof Journey.client, retrieveForCache: typeof Journey.retrieveForCache, info: typeof Util.logger.info}} */
+        let original;
+        /** @type {string[]} */
+        let infos;
+        /** @type {string[]} */
+        let requests;
+
+        /**
+         * the request of keyA resolves after the one of keyB, so keyB's callback runs while keyA is still waiting
+         *
+         * @param {string} uri requested uri
+         * @returns {Promise.<object>} empty API response or one audit log entry
+         */
+        const delayedResponse = async (uri) => {
+            requests.push(uri);
+            await new Promise((resolve) => setTimeout(resolve, uri.includes('id-A') ? 50 : 0));
+            const versionNumber = uri.split('versionNumber=', 2)[1];
+            return {
+                items: [
+                    {
+                        action: 'Publish',
+                        versionNumber,
+                        timeStamp: '2026-12-08T10:00:00.000',
+                        user: { name: 'tester' },
+                        key: uri.includes('id-A') ? 'keyA' : 'keyB',
+                        name: uri.includes('id-A') ? 'Journey A' : 'Journey B',
+                    },
+                ],
+            };
+        };
+
+        beforeEach(() => {
+            original = {
+                client: Journey.client,
+                retrieveForCache: Journey.retrieveForCache,
+                info: Util.logger.info,
+            };
+            infos = [];
+            requests = [];
+            Journey.client = /** @type {typeof Journey.client} */ (
+                /** @type {unknown} */ ({
+                    rest: { post: delayedResponse, getBulk: delayedResponse },
+                })
+            );
+            Util.logger.info = /** @type {typeof Util.logger.info} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        infos.push(message);
+                    }
+                )
+            );
+        });
+
+        afterEach(() => {
+            Journey.client = original.client;
+            Journey.retrieveForCache = original.retrieveForCache;
+            Util.logger.info = original.info;
+        });
+
+        it('Should pause each journey with its own version', async () => {
+            const paused = await Journey.pause(['keyA/1', 'keyB/3'], getJourneyCache('Published'));
+
+            assert.sameMembers(paused, ['keyA', 'keyB'], 'both journeys should be paused');
+            assert.sameMembers(requests, [
+                '/interaction/v1/interactions/pause/id-A?versionNumber=1',
+                '/interaction/v1/interactions/pause/id-B?versionNumber=3',
+            ]);
+            assert.include(infos, ' - 🛑 paused journey keyA/1 / Journey A');
+            assert.include(infos, ' - 🛑 paused journey keyB/3 / Journey B');
+        });
+
+        it('Should resume each journey with its own version', async () => {
+            const resumed = await Journey.execute(['keyA/1', 'keyB/3'], getJourneyCache('Paused'));
+
+            assert.sameMembers(resumed, ['keyA', 'keyB'], 'both journeys should be resumed');
+            assert.sameMembers(requests, [
+                '/interaction/v1/interactions/resume/id-A?versionNumber=1',
+                '/interaction/v1/interactions/resume/id-B?versionNumber=3',
+            ]);
+            assert.include(infos, ' - ✅ resumed journey keyA/1');
+            assert.include(infos, ' - ✅ resumed journey keyB/3');
+        });
+
+        it('Should stop each journey with its own version', async () => {
+            Journey.retrieveForCache = async () => getJourneyCache('Published');
+
+            const stopped = await Journey.stop(['keyA/1', 'keyB/3']);
+
+            assert.sameMembers(stopped, ['keyA', 'keyB'], 'both journeys should be stopped');
+            assert.sameMembers(requests, [
+                '/interaction/v1/interactions/stop/id-A?versionNumber=1',
+                '/interaction/v1/interactions/stop/id-B?versionNumber=3',
+            ]);
+            assert.include(infos, ' - ⛔ stopped journey keyA / Journey A - Version 1');
+            assert.include(infos, ' - ⛔ stopped journey keyB / Journey B - Version 3');
+        });
+
+        it('Should audit each journey with its own version', async () => {
+            Journey.retrieveForCache = async () => getJourneyCache('Published');
+
+            const audited = await Journey.audit(['keyA/1', 'keyB/3']);
+
+            assert.sameMembers(audited, ['keyA', 'keyB'], 'both journeys should be audited');
+            assert.sameMembers(requests, [
+                '/interaction/v1/interactions/id-A/audit/all?versionNumber=1',
+                '/interaction/v1/interactions/id-B/audit/all?versionNumber=3',
+            ]);
+            assert.isTrue(
+                infos.some((message) => message.startsWith(' - Version 1:\n  - Publish version 1')),
+                'keyA should log version 1'
+            );
+            assert.isTrue(
+                infos.some((message) => message.startsWith(' - Version 3:\n  - Publish version 3')),
+                'keyB should log version 3'
+            );
         });
     });
 });
