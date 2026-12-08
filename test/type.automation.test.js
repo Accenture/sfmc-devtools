@@ -1,4 +1,5 @@
 import * as chai from 'chai';
+/** @type {typeof chai.assert} */
 const assert = chai.assert;
 const expect = chai.expect;
 
@@ -8,6 +9,8 @@ import * as testUtils from './utils.js';
 import File from '../lib/util/file.js';
 import handler from '../lib/index.js';
 import Automation from '../lib/metadataTypes/Automation.js';
+import Query from '../lib/metadataTypes/Query.js';
+import { Util } from '../lib/util/util.js';
 chai.use(chaiFiles);
 
 describe('type: automation', function () {
@@ -595,6 +598,142 @@ describe('type: automation', function () {
                 testUtils.getAPIHistoryLength(),
                 56,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should not schedule an automation with --schedule whose activity failed in the same deploy but schedule the others', async () => {
+            // WHEN
+            handler.setOptions({ schedule: true });
+            // let the update of testExisting_query fail
+            const originalQueryUpdate = Query.update;
+            Query.update = async (metadata) => {
+                Util.logger.error(` ☇ error updating query '${metadata.key}': simulated failure`);
+                return null;
+            };
+            // only testExisting_automation uses testExisting_query in this deploy
+            const originalGetJsonFromFS = Automation.getJsonFromFS;
+            Automation.getJsonFromFS = async (...args) => {
+                const metadata = await originalGetJsonFromFS.apply(Automation, args);
+                for (const step of metadata.testNew_automation?.steps || []) {
+                    step.activities = step.activities.filter(
+                        (activity) => activity.r__type !== 'query'
+                    );
+                }
+                return metadata;
+            };
+            let deployed;
+            let messages;
+            try {
+                ({ result: deployed, messages } = await testUtils.runCapturing(
+                    ['error', 'warn'],
+                    () =>
+                        handler.deploy('testInstance/testBU', {
+                            query: ['testExisting_query'],
+                            automation: ['testExisting_automation', 'testNew_automation'],
+                            verification: ['testNew_automation__s1.7'],
+                        })
+                ));
+            } finally {
+                Query.update = originalQueryUpdate;
+                Automation.getJsonFromFS = originalGetJsonFromFS;
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'skipped schedule should set a non-zero exit code');
+            assert.deepEqual(
+                Object.keys(deployed['testInstance/testBU']?.automation || {}).toSorted(),
+                ['testExisting_automation', 'testNew_automation'],
+                'both automations should still have been deployed'
+            );
+            const scheduleCalls = testUtils.getRestCallout(
+                'post',
+                '/legacy/v1/beta/bulk/automations/automation/definition/?action=schedule',
+                true,
+                true
+            );
+            assert.deepEqual(
+                scheduleCalls.map((call) => call.id),
+                [deployed['testInstance/testBU'].automation.testNew_automation.legacyId],
+                'only the automation without failed activities should have been scheduled'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'post',
+                    '/legacy/v1/beta/bulk/automations/automation/definition/?action=pauseSchedule',
+                    false,
+                    true
+                ),
+                'the skipped automation should not have been paused'
+            );
+            assert.include(
+                messages,
+                ' ☇ skipping schedule of automation testExisting_automation: depends on items that failed in this deploy: query:"testExisting_query"',
+                'skipped automation should be logged with the failed activity'
+            );
+            assert.include(
+                messages,
+                'mcdev schedule testInstance/testBU -m "automation:testExisting_automation"',
+                'schedule command for the skipped automation should be logged'
+            );
+            return;
+        });
+
+        it('Should not update a scheduled automation with --schedule when an activity failed in the same deploy', async () => {
+            // WHEN
+            handler.setOptions({ schedule: true });
+            // let the update of testExisting_query fail
+            const originalQueryUpdate = Query.update;
+            Query.update = async (metadata) => {
+                Util.logger.error(` ☇ error updating query '${metadata.key}': simulated failure`);
+                return null;
+            };
+            // let the automation be scheduled on the server
+            const originalAutomationUpdate = Automation.update;
+            Automation.update = (metadata, metadataBefore) =>
+                originalAutomationUpdate.call(Automation, metadata, {
+                    ...metadataBefore,
+                    status: 'Scheduled',
+                });
+            let deployed;
+            let messages;
+            try {
+                ({ result: deployed, messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', {
+                        query: ['testExisting_query'],
+                        automation: ['testExisting_automation'],
+                    })
+                ));
+            } finally {
+                Query.update = originalQueryUpdate;
+                Automation.update = originalAutomationUpdate;
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'skipped update should set a non-zero exit code');
+            assert.deepEqual(
+                Object.keys(deployed['testInstance/testBU']?.automation || {}),
+                [],
+                'automation should not have been updated'
+            );
+            assert.isNull(
+                testUtils.getRestCallout('patch', '/automation/v1/automations/%', false, true),
+                'automation should not have been updated'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'post',
+                    '/legacy/v1/beta/bulk/automations/automation/definition/?action=schedule',
+                    false,
+                    true
+                ),
+                'automation should not have been scheduled'
+            );
+            assert.isTrue(
+                messages.some((msg) =>
+                    msg.includes(
+                        'Not updating scheduled automation because items it depends on failed in this deploy: query:"testExisting_query"'
+                    )
+                ),
+                'skipped update should be logged with the failed activity'
             );
             return;
         });

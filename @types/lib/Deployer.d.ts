@@ -67,7 +67,7 @@ export default class Deployer {
      */
     static _deployBU(cred: string, bu: string, properties: Mcdevrc, typeArr?: string[] | TypeKeyCombo, keyArr?: string[]): Promise<MultiMetadataTypeMap>;
     /**
-     * helper for {@link Deployer._deploy} that lists, per item, the keys of other items it references via r__<type>_key fields
+     * helper for {@link Deployer._deploy} that lists, per item, the keys of other items it references via r__<type>_key fields or r__type + r__key pairs (automation activities)
      *
      * @param {MultiMetadataTypeMap} metadata items to deploy
      * @returns {Object.<string, Object.<string, {type: string, key: string}[]>>} references per type and key
