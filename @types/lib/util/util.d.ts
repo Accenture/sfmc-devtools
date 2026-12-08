@@ -12,6 +12,7 @@ export namespace Util {
     export let OPTIONS: {};
     export let changedKeysMap: {};
     export let matchedByName: {};
+    export let errorCount: number;
     /**
      * Resolve a path within the bundled project boilerplate.
      *

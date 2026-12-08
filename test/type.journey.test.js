@@ -7,7 +7,9 @@ import fs from 'fs-extra';
 import { axiosInstance } from '../node_modules/sfmc-sdk/lib/util.js';
 import cache from '../lib/util/cache.js';
 import handler from '../lib/index.js';
+import Deployer from '../lib/Deployer.js';
 import Journey from '../lib/metadataTypes/Journey.js';
+import TriggeredSend from '../lib/metadataTypes/TriggeredSend.js';
 import { Util } from '../lib/util/util.js';
 
 const journeyTestAccess =
@@ -908,6 +910,61 @@ describe('type: journey', function () {
             return;
         });
 
+        it('Should not pause or update a published transactional journey with --publish when an item it depends on failed in the same deploy', async () => {
+            handler.setOptions({ skipStatusCheck: true, publish: true });
+            // let the deploy run report a failed dependency for this journey
+            const originalGetFailedDependencies = Deployer.getFailedDependencies;
+            Deployer.getFailedDependencies = (type, key) =>
+                type === 'journey' && key === 'testExisting_temail'
+                    ? ['dataExtension:"testExisting_dataExtension"']
+                    : [];
+            let deploy;
+            let messages;
+            try {
+                // WHEN
+                ({ result: deploy, messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                ));
+            } finally {
+                Deployer.getFailedDependencies = originalGetFailedDependencies;
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'skipped update should set a non-zero exit code');
+            assert.deepEqual(
+                Object.keys(deploy['testInstance/testBU']?.journey || {}),
+                [],
+                'journey should not have been updated'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'post',
+                    '/interaction/v1/interactions/transactional/pause',
+                    false,
+                    true
+                ),
+                'journey should not have been paused'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'put',
+                    '/interaction/v1/interactions/key:testExisting_temail',
+                    false,
+                    true
+                ),
+                'journey should not have been updated'
+            );
+            assert.isTrue(
+                messages.some((msg) =>
+                    msg.includes(
+                        'items it depends on failed in this deploy: dataExtension:"testExisting_dataExtension"'
+                    )
+                ),
+                'skipped update should be logged with the failed dependency'
+            );
+            assert.isNull(Deployer.deployRun, 'deploy run state should be cleared after deploy');
+            return;
+        });
+
         it('Should update and publish a transactional journey', async () => {
             // WHEN
             handler.setOptions({ skipStatusCheck: true, publish: true });
@@ -1057,6 +1114,80 @@ describe('type: journey', function () {
                 testUtils.getAPIHistoryLength(),
                 54,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should not publish a journey whose dependency failed in the same deploy but publish the others', async () => {
+            handler.setOptions({ skipStatusCheck: true, publish: true });
+            // let the update of the triggeredSend used by the multi-step journey fail
+            const originalUpdate = TriggeredSend.update;
+            TriggeredSend.update = async (metadata) => {
+                Util.logger.error(
+                    ` ☇ error updating triggeredSend '${metadata.CustomerKey}': simulated failure`
+                );
+                return null;
+            };
+            let deploy;
+            let messages;
+            try {
+                // WHEN
+                ({ result: deploy, messages } = await testUtils.runCapturing(
+                    ['error', 'warn'],
+                    () =>
+                        handler.deploy('testInstance/testBU', {
+                            triggeredSend: ['testExisting_triggeredSend'],
+                            journey: [
+                                'testExisting_journey_Multistep',
+                                'testExisting_temail_notPublished',
+                            ],
+                        })
+                ));
+            } finally {
+                TriggeredSend.update = originalUpdate;
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'skipped publish should set a non-zero exit code');
+            assert.deepEqual(
+                Object.keys(deploy['testInstance/testBU']?.journey).toSorted(),
+                ['testExisting_journey_Multistep', 'testExisting_temail_notPublished'],
+                'both journeys should still have been deployed'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'post',
+                    '/interaction/v1/interactions/publishAsync/%',
+                    false,
+                    true
+                ),
+                'multi-step journey with failed dependency should not have been published'
+            );
+            assert.isNotNull(
+                testUtils.getRestCallout(
+                    'post',
+                    '/interaction/v1/interactions/transactional/create',
+                    false,
+                    true
+                ),
+                'transactional journey without failed dependencies should have been published'
+            );
+            assert.isTrue(
+                messages.some(
+                    (msg) =>
+                        msg.includes(
+                            'skipping publish of journey testExisting_journey_Multistep'
+                        ) && msg.includes('triggeredSend:"testExisting_triggeredSend"')
+                ),
+                'skipped journey should be logged with the failed dependency'
+            );
+            assert.include(
+                messages,
+                'mcdev publish testInstance/testBU -m "journey:testExisting_journey_Multistep"',
+                'publish command for the skipped journey should be logged'
+            );
+            assert.include(
+                messages,
+                'Fix the failed items and deploy them, then run the following to publish 1 skipped journey:'
             );
             return;
         });
