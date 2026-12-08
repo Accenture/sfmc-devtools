@@ -53,7 +53,7 @@ jobs:
                   GITHUB_TOKEN: ${{ github.token }}
 
             - name: Download artifact for base branch if available, previous
-              uses: dawidd6/action-download-artifact@v27
+              uses: dawidd6/action-download-artifact@eab87c9830c39eff17e5a6eadb20bfb4bc880477 # v27
               continue-on-error: true
               with:
                   workflow: ${{ github.event.pull_request.base.ref == 'main' && 'coverage-main-branch.yml' || github.event.pull_request.base.ref == 'develop' && 'coverage-develop-branch.yml' || 'coverage.yml' }}
@@ -64,13 +64,13 @@ jobs:
 
             - name: Check file existence
               id: check_files
-              uses: andstor/file-existence-action@v3
+              uses: andstor/file-existence-action@558493d6c74bf472d87c84eab196434afc2fa029 # v3
               with:
                   files: 'base-artifacts/coverage-summary.json, coverage/coverage-summary.json'
 
             - name: Report coverage
               if: github.event.pull_request.head.repo.full_name == github.repository
-              uses: sidx1024/report-nyc-coverage-github-action@v1.2.7
+              uses: sidx1024/report-nyc-coverage-github-action@8adfb1be4a23deee7b1eaf0dc3000317eedaeab5 # v1.2.7
               id: report
               with:
                   coverage_file: 'coverage/coverage-summary.json'
