@@ -2534,6 +2534,85 @@ describe('GENERAL', () => {
                 ]);
             });
 
+            it('build restores the template directory if buildTemplate throws', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const templateDirBefore = (await config.getProperties()).directories.template;
+                assert.notEqual(
+                    templateDirBefore,
+                    '.mcdev/template/',
+                    'precondition: template directory must not be switched yet'
+                );
+                const buildTemplateOriginal = handler.buildTemplate;
+                handler.buildTemplate = async () => {
+                    throw new Error('buildTemplate test error');
+                };
+                try {
+                    let caught;
+                    try {
+                        await handler.build(
+                            'testInstance/testBU',
+                            'ignored',
+                            { query: ['testExisting_query'] },
+                            ['testSourceMarket'],
+                            ['parent'],
+                            true
+                        );
+                    } catch (ex) {
+                        caught = ex;
+                    }
+                    // THEN
+                    assert.equal(caught?.message, 'buildTemplate test error');
+                    assert.equal(
+                        (await config.getProperties()).directories.template,
+                        templateDirBefore,
+                        'template directory should have been restored'
+                    );
+                } finally {
+                    handler.buildTemplate = buildTemplateOriginal;
+                }
+            });
+
+            it('build restores the template directory if buildDefinitionBulk throws', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const templateDirBefore = (await config.getProperties()).directories.template;
+                assert.notEqual(
+                    templateDirBefore,
+                    '.mcdev/template/',
+                    'precondition: template directory must not be switched yet'
+                );
+                const buildTemplateOriginal = handler.buildTemplate;
+                const buildDefinitionBulkOriginal = handler.buildDefinitionBulk;
+                handler.buildTemplate = async () => ({ query: [{ key: 'testExisting_query' }] });
+                handler.buildDefinitionBulk = async () => {
+                    throw new Error('buildDefinitionBulk test error');
+                };
+                try {
+                    let caught;
+                    try {
+                        await handler.build(
+                            'testInstance/testBU',
+                            'ignored',
+                            { query: ['testExisting_query'] },
+                            ['testSourceMarket'],
+                            ['parent'],
+                            true
+                        );
+                    } catch (ex) {
+                        caught = ex;
+                    }
+                    // THEN
+                    assert.equal(caught?.message, 'buildDefinitionBulk test error');
+                    assert.equal(
+                        (await config.getProperties()).directories.template,
+                        templateDirBefore,
+                        'template directory should have been restored'
+                    );
+                } finally {
+                    handler.buildTemplate = buildTemplateOriginal;
+                    handler.buildDefinitionBulk = buildDefinitionBulkOriginal;
+                }
+            });
+
             it('skip build based on validation rule "filterPrefixByBu" with --fix without error', async () => {
                 const buName = 'testInstance/testBU';
                 const typeKeyCombo = {

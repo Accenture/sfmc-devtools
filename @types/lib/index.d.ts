@@ -290,9 +290,9 @@ export default class Mcdev {
      * @param {string[]} marketArr market localizations
      * @param {BuildFilter} [filter] market list specific filter
      * @param {string} [marketListName] name of the source market list, only used for logging
-     * @returns {Promise.<MultiMetadataTypeList>} -
+     * @returns {Promise.<MultiMetadataTypeList | undefined>} built templates; undefined if the market, market list or BU is unknown or the type/key input is invalid
      */
-    static buildTemplate(businessUnit: string, selectedTypes: string | TypeKeyCombo, keyArr: string[] | undefined, marketArr: string[], filter?: BuildFilter, marketListName?: string): Promise<MultiMetadataTypeList>;
+    static buildTemplate(businessUnit: string, selectedTypes: string | TypeKeyCombo, keyArr: string[] | undefined, marketArr: string[], filter?: BuildFilter, marketListName?: string): Promise<MultiMetadataTypeList | undefined>;
     /**
      * helper for {@link buildTemplate} to apply include/exclude key filters
      *
