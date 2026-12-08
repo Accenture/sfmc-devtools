@@ -2741,6 +2741,51 @@ describe('GENERAL', () => {
                     .to.exist;
             });
 
+            it('logs "no changes" under each market list without changes, also for a reused delta', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const properties = twoSourceMarketLists(await config.getProperties());
+                const getDeltaListOriginal = DevOps.getDeltaList;
+                const deltaCalls = [];
+                DevOps.getDeltaList = async (...args) => {
+                    deltaCalls.push(args);
+                    return [];
+                };
+                let captured;
+                try {
+                    captured = await testUtils.runCapturing(['info', 'warn', 'error'], () => {
+                        Util.startLogger();
+                        return DevOps.buildDeltaDefinitions(properties, 'main');
+                    });
+                } finally {
+                    DevOps.getDeltaList = getDeltaListOriginal;
+                }
+                const { result, messages } = captured;
+
+                assert.equal(process.exitCode, 0, 'createDeltaPkg should not have thrown an error');
+                assert.lengthOf(deltaCalls, 1, 'git diff should run once per source BU');
+                assert.deepEqual(result, [], 'nothing should have been built');
+                const noChangesMsg = ' - no changes for this source market list. Skipping.';
+                assert.lengthOf(
+                    messages.filter((msg) => msg === noChangesMsg),
+                    2,
+                    'both market lists (fresh and reused delta) should log the "no changes" line'
+                );
+                const headerIndex = messages.indexOf(
+                    'Source market list "source-match" (testInstance/testBU → testSourceMarket) → target market list "deployment-target"'
+                );
+                assert.isAbove(headerIndex, -1);
+                assert.equal(
+                    messages.indexOf(noChangesMsg, headerIndex) > headerIndex,
+                    true,
+                    'the "no changes" line should follow the market list header'
+                );
+                assert.equal(
+                    messages.some((msg) => msg.startsWith('Templated ')),
+                    false,
+                    'no templates should have been created'
+                );
+            });
+
             it('warns without exit code 1 if no market list has changes', async () => {
                 handler.setOptions({ skipInteraction: true, purge: false });
                 const properties = twoSourceMarketLists(await config.getProperties());
