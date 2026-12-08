@@ -2688,6 +2688,59 @@ describe('GENERAL', () => {
                     .to.exist;
             });
 
+            it('runs the git diff once for two market lists of the same source BU', async () => {
+                await handler.retrieve('testInstance/testBU', ['query']);
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const properties = twoSourceMarketLists(await config.getProperties());
+                const diffArr = /** @type {import('../types/mcdev.d.js').DeltaPkgItem[]} */ ([
+                    {
+                        _credential: 'testInstance',
+                        _businessUnit: 'testBU',
+                        type: 'query',
+                        name: 'testExisting_query',
+                        externalKey: 'testExisting_query',
+                        gitAction: 'add/update',
+                    },
+                ]);
+                const getDeltaListOriginal = DevOps.getDeltaList;
+                const deltaCalls = [];
+                DevOps.getDeltaList = async (...args) => {
+                    deltaCalls.push(args);
+                    return structuredClone(diffArr);
+                };
+                let captured;
+                try {
+                    captured = await testUtils.runCapturing(['info', 'warn', 'error'], () => {
+                        Util.startLogger();
+                        return DevOps.buildDeltaDefinitions(properties, 'main');
+                    });
+                } finally {
+                    DevOps.getDeltaList = getDeltaListOriginal;
+                }
+                const { result, messages } = captured;
+
+                assert.equal(process.exitCode, 0, 'createDeltaPkg should not have thrown an error');
+                assert.lengthOf(deltaCalls, 1, 'git diff should run once per source BU');
+                assert.equal(deltaCalls[0][3], 'testInstance/testBU');
+                assert.lengthOf(/** @type {object[]} */ (result), 2);
+                assert.includeMembers(messages, [
+                    'Source market list "source-noMatch" (testInstance/testBU → testSourceMarket) → target market list "deployment-target"',
+                    'Source market list "source-match" (testInstance/testBU → testSourceMarket) → target market list "deployment-target"',
+                    'Templated 1 items for market list "source-match"',
+                ]);
+                assert.equal(
+                    messages.some((msg) =>
+                        msg.includes(
+                            'Reusing changes of testInstance/testBU analysed for a previous market list'
+                        )
+                    ),
+                    true,
+                    'reuse of the delta should be logged'
+                );
+                expect(await testUtils.getActualDeployFile('testExisting_query', 'query', 'json'))
+                    .to.exist;
+            });
+
             it('warns without exit code 1 if no market list has changes', async () => {
                 handler.setOptions({ skipInteraction: true, purge: false });
                 const properties = twoSourceMarketLists(await config.getProperties());
