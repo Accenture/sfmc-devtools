@@ -169,6 +169,7 @@ declare class Journey extends MetadataType {
     /**
      * helper for {@link Journey.preDeployTasks}: checks a deploy of a transactional journey that is Published or Paused on the BU and prepares the update of its transactionalEmail.
      * The journey itself is never updated. Throws if the item has to be skipped.
+     * Without --refresh or --publish, an item whose transactionalEmail would not change is skipped with an info message instead.
      *
      * @private
      * @param {MetadataTypeItem} metadata journey from the deploy folder (after the folder was resolved)
