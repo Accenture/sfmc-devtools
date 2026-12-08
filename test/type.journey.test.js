@@ -119,6 +119,20 @@ async function editTemailOnBu(edit) {
 }
 
 /**
+ * changes the transactionalEmail testExisting_temail as returned by the API
+ *
+ * @param {function(ReturnType<JSON['parse']>): void} edit changes the parsed transactionalEmail
+ * @returns {Promise.<void>} -
+ */
+async function editTemailTransactionalEmailOnBu(edit) {
+    const path =
+        'test/resources/9999999/messaging/v1/email/definitions/testExisting_temail/get-response.json';
+    const transactionalEmail = await fs.readJson(path);
+    edit(transactionalEmail);
+    await fs.writeJson(path, transactionalEmail);
+}
+
+/**
  * returns the calls that change the published transactional journey testExisting_temail or its transactionalEmail
  *
  * @returns {{pause: object[], resume: object[], patch: object[], put: object[]}} request bodies per call type
@@ -821,6 +835,63 @@ describe('type: journey', function () {
                 testUtils.getAPIHistoryLength(),
                 25,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should take the email of a Transactional Email journey from its transactionalEmail', async () => {
+            // GIVEN the email of the transactionalEmail was changed after the journey was published
+            await editTemailTransactionalEmailOnBu((transactionalEmail) => {
+                transactionalEmail.content.customerKey = 'testExisting_asset_templatebasedemail';
+            });
+            // WHEN
+            const { messages } = await testUtils.runCapturing('info', () =>
+                handler.retrieve('testInstance/testBU', ['journey'], ['testExisting_temail'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            const expected = await testUtils.getExpectedJson(
+                '9999999',
+                'journey',
+                'get-transactionalEmail'
+            );
+            Object.assign(expected.activities[0].configurationArguments.triggeredSend, {
+                r__asset_key: 'testExisting_asset_templatebasedemail',
+                r__asset_name_readOnly: ' testExisting_asset_templatebasedemail',
+            });
+            assert.deepEqual(
+                await testUtils.getActualJson('testExisting_temail', 'journey'),
+                expected,
+                'email should have been taken from the transactionalEmail, everything else unchanged'
+            );
+            assert.include(
+                messages,
+                ' - journey testExisting_temail (testExisting_temail): using email testExisting_asset_templatebasedemail of transactionalEmail testExisting_temail instead of testExisting_asset_message stored in the journey',
+                'the changed email should be logged'
+            );
+            return;
+        });
+
+        it('Should keep the email of a Transactional Email journey with a warning if its transactionalEmail has no email', async () => {
+            // GIVEN the transactionalEmail has no content
+            await editTemailTransactionalEmailOnBu((transactionalEmail) => {
+                delete transactionalEmail.content;
+            });
+            // WHEN
+            const { messages } = await testUtils.runCapturing('warn', () =>
+                handler.retrieve('testInstance/testBU', ['journey'], ['testExisting_temail'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.deepEqual(
+                await testUtils.getActualJson('testExisting_temail', 'journey'),
+                await testUtils.getExpectedJson('9999999', 'journey', 'get-transactionalEmail'),
+                'email stored in the journey should have been kept'
+            );
+            assert.include(
+                messages,
+                ' - journey testExisting_temail (testExisting_temail): transactionalEmail testExisting_temail has no email. Keeping the email stored in the journey.',
+                'missing email should be warned about'
             );
             return;
         });

@@ -147,6 +147,18 @@ declare class Journey extends MetadataType {
      */
     private static _postRetrieveTasks_activities;
     /**
+     * helper for {@link Journey._postRetrieveTasks_activities}: sets the email of a transactional journey to the one of its transactionalEmail.
+     * SFMC does not write a later change of the email back into the journey, so the emailId stored in the journey can be outdated; deploying it again would restore the old email.
+     * Subject, preheader and activity name are left as SFMC stores them in the journey.
+     *
+     * @param {MetadataTypeItem} metadata a single journey
+     * @param {object} triggeredSend triggeredSend of its email activity
+     * @param {string} assetKey customerKey of the email used by the transactionalEmail
+     * @param {string} transactionalEmailKey key of the transactionalEmail
+     * @returns {void}
+     */
+    static _setEmailOfTransactionalEmail(metadata: MetadataTypeItem, triggeredSend: object, assetKey: string, transactionalEmailKey: string): void;
+    /**
      * prepares a TSD for deployment
      * ! BETA RELEASE of journey support (v4.3.0); it so far only resolves a limited amount of dependencies and will likely break during cross-BU deployments!
      *
