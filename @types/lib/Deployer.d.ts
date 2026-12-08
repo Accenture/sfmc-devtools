@@ -22,6 +22,29 @@
  */
 export default class Deployer {
     /**
+     * state of the deploy run that is currently executed for one BU; null outside of a deploy run.
+     * - failed: keys per type that could not be deployed in this run
+     * - references: per type and key, the keys of other items that the item references via its r__<type>_key fields
+     * - items: the items being deployed, per type and key in the deploy package; deploy writes the final key into them (--keySuffix, --changeKeyField, --changeKeyValue)
+     *
+     * @type {{buPath: string, failed: Object.<string, Set.<string>>, references: Object.<string, Object.<string, {type: string, key: string}[]>>, items: MultiMetadataTypeMap} | null}
+     */
+    static deployRun: {
+        buPath: string;
+        failed: {
+            [x: string]: Set<string>;
+        };
+        references: {
+            [x: string]: {
+                [x: string]: {
+                    type: string;
+                    key: string;
+                }[];
+            };
+        };
+        items: MultiMetadataTypeMap;
+    } | null;
+    /**
      * Deploys all metadata located in the 'deploy' directory to the specified business unit
      *
      * @param {string} businessUnit references credentials from properties.json
@@ -43,6 +66,67 @@ export default class Deployer {
      * @returns {Promise.<MultiMetadataTypeMap>} ensure that BUs are worked on sequentially
      */
     static _deployBU(cred: string, bu: string, properties: Mcdevrc, typeArr?: string[] | TypeKeyCombo, keyArr?: string[]): Promise<MultiMetadataTypeMap>;
+    /**
+     * helper for {@link Deployer._deploy} that lists, per item, the keys of other items it references via r__<type>_key fields
+     *
+     * @param {MultiMetadataTypeMap} metadata items to deploy
+     * @returns {Object.<string, Object.<string, {type: string, key: string}[]>>} references per type and key
+     */
+    static _collectReferences(metadata: MultiMetadataTypeMap): {
+        [x: string]: {
+            [x: string]: {
+                type: string;
+                key: string;
+            }[];
+        };
+    };
+    /**
+     * helper for {@link Deployer._deploy} that records which items of a type were not deployed after errors were logged for that type
+     *
+     * @param {string} type metadata type
+     * @param {string[]} keysToDeploy keys of the items that were meant to be deployed
+     * @param {MetadataTypeMap} result items returned by the deploy of that type
+     * @returns {void}
+     */
+    static _registerFailedItems(type: string, keysToDeploy: string[], result: MetadataTypeMap): void;
+    /**
+     * Returns the items that failed in the current deploy run and that the given item depends on,
+     * either directly or through other items of the same deploy run.
+     * Used to skip post-deploy actions like publishing journeys or scheduling automations.
+     *
+     * @param {string} type metadata type of the item
+     * @param {string} key key of the item as found in the deploy package
+     * @returns {string[]} failed items in the form type:"key"; empty if nothing failed or no deploy run is active
+     */
+    static getFailedDependencies(type: string, key: string): string[];
+    /**
+     * helper for {@link Deployer._registerFailedItems} that returns the key an item got during deploy (--keySuffix, --changeKeyField, --changeKeyValue)
+     *
+     * @param {string} type metadata type of the item
+     * @param {string} packageKey key of the item in the deploy package
+     * @returns {string} key of the item after deploy
+     */
+    static _getDeployedKey(type: string, packageKey: string): string;
+    /**
+     * helper for {@link Deployer.getFailedDependencies} that maps the key an item got during deploy (--keySuffix, --changeKeyField, --changeKeyValue) back to its key in the deploy package
+     *
+     * @param {string} type metadata type of the item
+     * @param {string} key key of the item after deploy or in the deploy package
+     * @returns {string} key of the item in the deploy package
+     */
+    static _getPackageKey(type: string, key: string): string;
+    /**
+     * Logs items whose post-deploy action was skipped because items they depend on failed in this deploy run,
+     * followed by the command to run once the failed items were fixed. Sets a non-zero exit code.
+     *
+     * @param {string} type metadata type of the skipped items
+     * @param {'publish'|'schedule'} action skipped action, matching the mcdev command to run it later
+     * @param {Object.<string, string[]>} skipped failed dependencies per skipped key (see {@link Deployer.getFailedDependencies})
+     * @returns {void}
+     */
+    static logSkippedItems(type: string, action: "publish" | "schedule", skipped: {
+        [x: string]: string[];
+    }): void;
     /**
      * Returns metadata of a business unit that is saved locally
      *
