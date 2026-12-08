@@ -678,7 +678,7 @@ describe('type: automation', function () {
             return;
         });
 
-        it('Should not update a scheduled automation with --schedule when an activity failed in the same deploy', async () => {
+        it('Should update but not schedule a scheduled automation with --schedule when an activity failed in the same deploy', async () => {
             // WHEN
             handler.setOptions({ schedule: true });
             // let the update of testExisting_query fail
@@ -697,26 +697,28 @@ describe('type: automation', function () {
             let deployed;
             let messages;
             try {
-                ({ result: deployed, messages } = await testUtils.runCapturing('error', () =>
-                    handler.deploy('testInstance/testBU', {
-                        query: ['testExisting_query'],
-                        automation: ['testExisting_automation'],
-                    })
+                ({ result: deployed, messages } = await testUtils.runCapturing(
+                    ['error', 'warn'],
+                    () =>
+                        handler.deploy('testInstance/testBU', {
+                            query: ['testExisting_query'],
+                            automation: ['testExisting_automation'],
+                        })
                 ));
             } finally {
                 Query.update = originalQueryUpdate;
                 Automation.update = originalAutomationUpdate;
             }
             // THEN
-            assert.equal(process.exitCode, 1, 'skipped update should set a non-zero exit code');
+            assert.equal(process.exitCode, 1, 'skipped schedule should set a non-zero exit code');
             assert.deepEqual(
                 Object.keys(deployed['testInstance/testBU']?.automation || {}),
-                [],
-                'automation should not have been updated'
+                ['testExisting_automation'],
+                'automation should have been updated'
             );
-            assert.isNull(
+            assert.isNotNull(
                 testUtils.getRestCallout('patch', '/automation/v1/automations/%', false, true),
-                'automation should not have been updated'
+                'automation should have been updated'
             );
             assert.isNull(
                 testUtils.getRestCallout(
@@ -727,13 +729,15 @@ describe('type: automation', function () {
                 ),
                 'automation should not have been scheduled'
             );
-            assert.isTrue(
-                messages.some((msg) =>
-                    msg.includes(
-                        'Not updating scheduled automation because items it depends on failed in this deploy: query:"testExisting_query"'
-                    )
-                ),
-                'skipped update should be logged with the failed activity'
+            assert.include(
+                messages,
+                ' ☇ skipping schedule of automation testExisting_automation: depends on items that failed in this deploy: query:"testExisting_query"',
+                'skipped schedule should be logged with the failed activity'
+            );
+            assert.include(
+                messages,
+                'mcdev schedule testInstance/testBU -m "automation:testExisting_automation"',
+                'schedule command for the skipped automation should be logged'
             );
             return;
         });
