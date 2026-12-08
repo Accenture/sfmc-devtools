@@ -140,6 +140,18 @@ declare namespace _default {
             retrieving: boolean;
             template: boolean;
         };
+        'options.isSendLogging': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
+        'options.isReconcilable': {
+            isCreateable: boolean;
+            isUpdateable: boolean;
+            retrieving: boolean;
+            template: boolean;
+        };
         'options.createJourney': {
             isCreateable: boolean;
             isUpdateable: boolean;

@@ -19,6 +19,12 @@ export type TypeKeyCombo = import("../../types/mcdev.d.js").TypeKeyCombo;
  */
 declare class Journey extends MetadataType {
     /**
+     * journey key => key of the transactionalEmail whose deletion removed the journey as well; only valid for the current delete command (reset in {@link Mcdev.deleteByKey})
+     *
+     * @type {Map.<string, string>}
+     */
+    static _deletedWithTransactionalEmail: Map<string, string>;
+    /**
      * splits the journey input of the user into key or id and the optional version.
      * Accepts `<key>`, `<key>/<version>`, `id:<id>`, `id:<id>/<version>` and the `%23`-prefixed id copied from the journey URL (with or without `id:`).
      * Journey keys cannot contain a forward-slash, hence everything after the first one is the version.
@@ -38,6 +44,14 @@ declare class Journey extends MetadataType {
      * @returns {Promise.<MetadataTypeMapObj>} Promise
      */
     static retrieve(retrieveDir: string, _?: void | string[], __?: void | string[], key?: string): Promise<MetadataTypeMapObj>;
+    /**
+     * helper for {@link Journey.deleteByKey}: SFMC deletes the transactionalEmail of a published transactional journey together with the journey, but keeps it if the journey had been turned into a draft. A transactionalEmail left behind blocks reusing its key, hence it is deleted as well.
+     *
+     * @param {string} journeyKey key of the deleted transactional journey
+     * @param {string} transactionalEmailKey key of its transactionalEmail
+     * @returns {Promise.<void>} -
+     */
+    static _deleteTransactionalEmailOfDeletedJourney(journeyKey: string, transactionalEmailKey: string): Promise<void>;
     /**
      * Updates a single item
      *

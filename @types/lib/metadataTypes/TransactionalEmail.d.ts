@@ -31,6 +31,12 @@ declare class TransactionalEmail extends TransactionalMessage {
     /** @type {Array} */
     static _createdJourneyKeys: any[];
     /**
+     * transactionalEmail key => key of the journey whose deletion removed the transactionalEmail as well; only valid for the current delete command (reset in {@link Mcdev.deleteByKey})
+     *
+     * @type {Map.<string, string>}
+     */
+    static _deletedWithJourney: Map<string, string>;
+    /**
      * prepares for deployment
      *
      * @param {MetadataTypeItem} metadata a single item
@@ -197,6 +203,18 @@ declare namespace TransactionalEmail {
                 template: boolean;
             };
             'options.bcc': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'options.isSendLogging': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'options.isReconcilable': {
                 isCreateable: boolean;
                 isUpdateable: boolean;
                 retrieving: boolean;
