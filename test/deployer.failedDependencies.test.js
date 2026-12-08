@@ -65,6 +65,65 @@ describe('Deployer: failed items of a deploy run', () => {
         ]);
     });
 
+    it('collects automation activities from r__type and r__key', () => {
+        const references = deployerAccess._collectReferences({
+            automation: {
+                autoA: {
+                    key: 'autoA',
+                    steps: [
+                        {
+                            activities: [
+                                { r__type: 'query', r__key: 'queryA' },
+                                { r__type: 'script', r__key: 'scriptA' },
+                                { r__type: 'wait', name: '1 Hours' },
+                                { r__type: 'importFile' },
+                            ],
+                        },
+                    ],
+                },
+            },
+        });
+        assert.deepEqual(references.automation.autoA, [
+            { type: 'query', key: 'queryA' },
+            { type: 'script', key: 'scriptA' },
+        ]);
+    });
+
+    it('finds a failed automation activity and its failed dependencies', () => {
+        const automationPackage = {
+            dataExtension: { deBad: { CustomerKey: 'deBad' } },
+            query: {
+                queryOk: { key: 'queryOk' },
+                queryBad: { key: 'queryBad', r__dataExtension_key: 'deBad' },
+            },
+            automation: {
+                autoOk: {
+                    key: 'autoOk',
+                    steps: [{ activities: [{ r__type: 'query', r__key: 'queryOk' }] }],
+                },
+                autoBad: {
+                    key: 'autoBad',
+                    steps: [{ activities: [{ r__type: 'query', r__key: 'queryBad' }] }],
+                },
+            },
+        };
+        Deployer.deployRun = {
+            buPath: 'testInstance/testBU',
+            failed: {},
+            references: deployerAccess._collectReferences(automationPackage),
+            items: structuredClone(automationPackage),
+        };
+        deployerAccess._registerFailedItems('dataExtension', ['deBad'], {});
+        assert.deepEqual(Deployer.getFailedDependencies('automation', 'autoBad'), [
+            'dataExtension:"deBad"',
+        ]);
+        deployerAccess._registerFailedItems('query', ['queryOk', 'queryBad'], { queryOk: {} });
+        assert.deepEqual(Deployer.getFailedDependencies('automation', 'autoBad'), [
+            'query:"queryBad"',
+        ]);
+        assert.deepEqual(Deployer.getFailedDependencies('automation', 'autoOk'), []);
+    });
+
     it('returns nothing when no item failed', () => {
         assert.deepEqual(Deployer.getFailedDependencies('journey', 'journeyBad'), []);
     });
