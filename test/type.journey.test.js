@@ -2644,6 +2644,83 @@ describe('type: journey', function () {
             assert.equal(isDeleted, true, 'should have deleted the item');
             return;
         });
+
+        it('Should confirm that the transactionalEmail was deleted together with its transactional journey and skip deleting it again', async () => {
+            // GIVEN SFMC deleted the transactionalEmail together with the published journey
+            testUtils.mockRESTError(
+                '/messaging/v1/email/definitions/testExisting_temail',
+                404,
+                {
+                    message: 'Unable to find Definition',
+                    errorcode: 30003,
+                },
+                'get'
+            );
+            // WHEN
+            const { result, messages } = await testUtils.deleteCapturing(
+                ['info', 'warn', 'error'],
+                {
+                    journey: ['testExisting_temail'],
+                    transactionalEmail: ['testExisting_temail'],
+                }
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'delete should not have thrown an error');
+            assert.equal(result, true, 'should have deleted the item');
+            assert.include(messages, ' - deleted journey: testExisting_temail');
+            assert.include(
+                messages,
+                ' - deleted transactionalEmail testExisting_temail together with journey testExisting_temail'
+            );
+            assert.include(
+                messages,
+                ' - skipping deletion of transactionalEmail testExisting_temail: already deleted together with journey testExisting_temail'
+            );
+            assert.isFalse(
+                messages.some((msg) => msg.includes('SFMC auto-deletes')),
+                'unchecked cascade message should not be logged'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'delete',
+                    '/messaging/v1/email/definitions/testExisting_temail',
+                    false,
+                    true
+                ),
+                'transactionalEmail should not have been deleted a second time'
+            );
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                3,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+        });
+
+        it('Should delete the transactionalEmail that SFMC kept after deleting its transactional journey', async () => {
+            // GIVEN the transactionalEmail still exists after the journey delete (journey had been turned into a draft)
+            // WHEN
+            const { result, messages } = await testUtils.deleteCapturing(
+                ['info', 'warn', 'error'],
+                'journey',
+                'testExisting_temail'
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'delete should not have thrown an error');
+            assert.equal(result, true, 'should have deleted the item');
+            assert.include(
+                messages,
+                ' - transactionalEmail testExisting_temail was not deleted together with journey testExisting_temail and would block reusing its key. Deleting it as well.'
+            );
+            assert.include(messages, ' - deleted transactionalEmail: testExisting_temail');
+            assert.isTrue(
+                testUtils
+                    .getAPIHistory()
+                    .delete.some(
+                        (call) => call.url === '/messaging/v1/email/definitions/testExisting_temail'
+                    ),
+                'orphaned transactionalEmail should have been deleted'
+            );
+        });
     });
 
     describe('ReplaceContentBlockByX ================', () => {

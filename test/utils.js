@@ -495,7 +495,7 @@ export async function deployCapturing(level, type, keys) {
 /**
  * runs a delete while capturing the given log level.
  *
- * @param {'info'|'warn'|'error'} level logger method to capture
+ * @param {'info'|'warn'|'error'|('info'|'warn'|'error')[]} level logger method(s) to capture
  * @param {string|Object.<string, string[]>} type metadata type to delete, or type => keys map
  * @param {string|string[]} [key] key(s) to delete; omit when type is a type => keys map
  * @returns {Promise.<{result: boolean, messages: string[]}>} delete result and captured messages

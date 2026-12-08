@@ -1,4 +1,5 @@
 import * as chai from 'chai';
+/** @type {typeof chai.assert} */
 const assert = chai.assert;
 
 import chaiFiles from 'chai-files';
@@ -116,6 +117,28 @@ describe('type: transactionalEmail', () => {
             );
         });
 
+        it('Should update a transactionalEmail without options.isSendLogging and without the journey-link warning', async () => {
+            // WHEN
+            const { messages } = await testUtils.deployCapturing('warn', 'transactionalEmail', [
+                'testExisting_temail',
+            ]);
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            const patchBody = testUtils.getRestCallout(
+                'patch',
+                '/messaging/v1/email/definitions/testExisting_temail'
+            );
+            assert.deepEqual(
+                patchBody.options,
+                { trackLinks: true, isReconcilable: false },
+                'isSendLogging and createJourney should not be sent'
+            );
+            assert.isFalse(
+                messages.some((msg) => msg.includes('Cannot update journey link during update')),
+                'journey-link warning should not be logged on update'
+            );
+        });
+
         it('Should NOT change the key during update with --changeKeyValue and instead fail due to missing support', async () => {
             // WHEN
             handler.setOptions({ changeKeyValue: 'updatedKey' });
@@ -191,6 +214,70 @@ describe('type: transactionalEmail', () => {
 
             assert.equal(isDeleted, true, 'should have deleted the item');
             return;
+        });
+
+        it('Should skip deleting the journey that was deleted together with its transactionalEmail', async () => {
+            // WHEN
+            const { result, messages } = await testUtils.deleteCapturing(
+                ['info', 'warn', 'error'],
+                {
+                    transactionalEmail: ['testExisting_temail'],
+                    journey: ['testExisting_temail'],
+                }
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'delete should not have thrown an error');
+            assert.equal(result, true, 'should have deleted the item');
+            assert.include(messages, ' - deleted transactionalEmail: testExisting_temail');
+            assert.include(
+                messages,
+                ' - deleted journey testExisting_temail together with transactionalEmail testExisting_temail'
+            );
+            assert.include(
+                messages,
+                ' - skipping deletion of journey testExisting_temail: already deleted together with transactionalEmail testExisting_temail'
+            );
+            assert.isNull(
+                testUtils.getRestCallout('delete', '/interaction/v1/interactions/%', false, true),
+                'journey should not have been deleted a second time'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'get',
+                    '/interaction/v1/interactions/key:testExisting_temail?extras=activities',
+                    false,
+                    true
+                ),
+                'journey should not have been looked up'
+            );
+        });
+
+        it('Should forget items deleted together with another item once the delete command ended', async () => {
+            // GIVEN a previous delete command removed the journey together with the transactionalEmail
+            await handler.deleteByKey(
+                'testInstance/testBU',
+                'transactionalEmail',
+                'testExisting_temail'
+            );
+            // WHEN
+            const isDeleted = await handler.deleteByKey(
+                'testInstance/testBU',
+                'journey',
+                'testExisting_temail'
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'delete should not have thrown an error');
+            assert.equal(isDeleted, true, 'should have deleted the item');
+            assert.isTrue(
+                testUtils
+                    .getAPIHistory()
+                    .delete.some(
+                        (call) =>
+                            call.url ===
+                            '/interaction/v1/interactions/dsfdsafdsa-922c-4568-85a5-e5cc77efc3be'
+                    ),
+                'journey should have been deleted by the second command'
+            );
         });
     });
 });
