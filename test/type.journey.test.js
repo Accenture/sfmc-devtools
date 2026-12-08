@@ -91,6 +91,57 @@ function getJourneyCache(status) {
     };
 }
 
+const temailDeployPath = 'deploy/testInstance/testBU/journey/testExisting_temail.journey-meta.json';
+const journeyListPath = 'test/resources/9999999/interaction/v1/interactions/get-response.json';
+
+/**
+ * changes the deploy file of the published transactional journey testExisting_temail
+ *
+ * @param {function(ReturnType<JSON['parse']>): void} edit changes the parsed journey
+ * @returns {Promise.<void>} -
+ */
+async function editTemailDeployFile(edit) {
+    const journey = await fs.readJson(temailDeployPath);
+    edit(journey);
+    await fs.writeJson(temailDeployPath, journey);
+}
+
+/**
+ * changes testExisting_temail as returned by the journey list (used for the cache)
+ *
+ * @param {function(ReturnType<JSON['parse']>): void} edit changes the parsed journey
+ * @returns {Promise.<void>} -
+ */
+async function editTemailOnBu(edit) {
+    const list = await fs.readJson(journeyListPath);
+    edit(list.items.find((item) => item.key === 'testExisting_temail'));
+    await fs.writeJson(journeyListPath, list);
+}
+
+/**
+ * returns the calls that change the published transactional journey testExisting_temail or its transactionalEmail
+ *
+ * @returns {{pause: object[], resume: object[], patch: object[], put: object[]}} request bodies per call type
+ */
+function getTemailWriteCalls() {
+    const history = testUtils.getAPIHistory();
+    /**
+     * @param {string} method http method
+     * @param {string} url url without domain
+     * @returns {object[]} parsed request bodies
+     */
+    const find = (method, url) =>
+        (history[method] || [])
+            .filter((item) => item.url === url)
+            .map((item) => JSON.parse(item.data));
+    return {
+        pause: find('post', '/interaction/v1/interactions/transactional/pause'),
+        resume: find('post', '/interaction/v1/interactions/transactional/resume'),
+        patch: find('patch', '/messaging/v1/email/definitions/testExisting_temail'),
+        put: find('put', '/interaction/v1/interactions/key:testExisting_temail'),
+    };
+}
+
 describe('type: journey', function () {
     // file-system heavy suite: keep it green on slow/loaded machines
     this.timeout(30_000);
@@ -855,59 +906,328 @@ describe('type: journey', function () {
             return;
         });
 
-        it('Should deploy --publish an already published transactional journey by first pausing it', async () => {
-            await testUtils.copyFile(
-                'interaction/v1/interactions/key_testExisting_temail/put-response-paused.json',
-                'interaction/v1/interactions/key_testExisting_temail/put-response.json'
-            );
-            // WHEN
-            handler.setOptions({ skipStatusCheck: true, publish: true });
-            const deploy = await handler.deploy(
-                'testInstance/testBU',
-                ['journey'],
-                ['testExisting_temail']
-            );
+        describe('published or paused transactional journey ================', () => {
+            const definitionId = { definitionId: 'dsfdsafdsa-922c-4568-85a5-e5cc77efc3be' };
 
-            // THEN
-            assert.equal(process.exitCode, 0, 'deploy --publish should not have thrown an error');
-            // retrieve result
-            assert.deepEqual(
-                Object.keys(deploy['testInstance/testBU']?.journey),
-                ['testExisting_temail'],
-                'should have published the right journey'
-            );
+            it('Should skip a published transactional journey with an error if neither --refresh nor --publish is set', async () => {
+                // WHEN
+                const { result: deploy, messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    1,
+                    'skipped journey should set a non-zero exit code'
+                );
+                assert.deepEqual(
+                    Object.keys(deploy['testInstance/testBU']?.journey || {}),
+                    [],
+                    'journey should not have been deployed'
+                );
+                assert.isTrue(
+                    messages.some(
+                        (msg) =>
+                            msg.includes('Not updating Published transactional journey') &&
+                            msg.includes('--refresh or --publish')
+                    ),
+                    'error should name --refresh and --publish'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
 
-            const pauseCallout = testUtils.getRestCallout(
-                'post',
-                '/interaction/v1/interactions/transactional/pause'
-            );
-            const resumeCallout = testUtils.getRestCallout(
-                'post',
-                '/interaction/v1/interactions/transactional/resume'
-            );
+            it('Should update the transactionalEmail of a published transactional journey with --refresh: pause, PATCH, resume', async () => {
+                // GIVEN the email of the journey was changed
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                        'testExisting_asset_templatebasedemail';
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    {
+                        pause: [definitionId],
+                        resume: [definitionId],
+                        patch: [
+                            {
+                                content: { customerKey: 'testExisting_asset_templatebasedemail' },
+                            },
+                        ],
+                        put: [],
+                    },
+                    'only the transactionalEmail should have been changed, between pause and resume'
+                );
+                const pausedAt = messages.findIndex((msg) =>
+                    msg.includes('paused journey testExisting_temail')
+                );
+                const updatedAt = messages.indexOf(
+                    ' - updated transactionalEmail testExisting_temail of journey testExisting_temail'
+                );
+                const resumedAt = messages.findIndex((msg) =>
+                    msg.includes('resumed journey testExisting_temail')
+                );
+                assert.isTrue(
+                    pausedAt !== -1 && pausedAt < updatedAt && updatedAt < resumedAt,
+                    'transactionalEmail should have been updated between pause and resume'
+                );
+                assert.isTrue(
+                    messages.some((msg) =>
+                        msg.includes(
+                            'content.customerKey "testExisting_asset_message" → "testExisting_asset_templatebasedemail"'
+                        )
+                    ),
+                    'changed field should be logged'
+                );
+                // journey and transactionalEmail were re-retrieved
+                assert.deepEqual(
+                    await testUtils.getActualJson('testExisting_temail', 'journey'),
+                    await testUtils.getExpectedJson('9999999', 'journey', 'get-transactionalEmail'),
+                    'journey should have been re-retrieved'
+                );
+                assert.deepEqual(
+                    await testUtils.getActualJson('testExisting_temail', 'transactionalEmail'),
+                    await testUtils.getExpectedJson('9999999', 'transactionalEmail', 'get'),
+                    'transactionalEmail should have been re-retrieved'
+                );
+                return;
+            });
 
-            // confirm callouts
-            assert.deepEqual(
-                pauseCallout,
+            it('Should update the transactionalEmail of a paused transactional journey with --publish and leave the journey paused', async () => {
+                // GIVEN the journey is paused and its email was changed
+                await editTemailOnBu((journey) => {
+                    journey.status = 'Paused';
+                });
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                        'testExisting_asset_templatebasedemail';
+                });
+                handler.setOptions({ skipStatusCheck: true, publish: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --publish should not have thrown an error'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    {
+                        pause: [],
+                        resume: [],
+                        patch: [
+                            {
+                                content: { customerKey: 'testExisting_asset_templatebasedemail' },
+                            },
+                        ],
+                        put: [],
+                    },
+                    'only the transactionalEmail should have been changed'
+                );
+                assert.isNull(
+                    testUtils.getRestCallout(
+                        'post',
+                        '/interaction/v1/interactions/transactional/create',
+                        false,
+                        true
+                    ),
+                    'journey should not have been published'
+                );
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail stays paused as it was before this deploy'
+                );
+                return;
+            });
+
+            it('Should send subscriptions as a whole when one of its fields changed', async () => {
+                // GIVEN subscribers are no longer added automatically
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.triggeredSend.autoAddSubscribers = false;
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                await handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail']);
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls().patch,
+                    [
+                        {
+                            subscriptions: {
+                                list: 'All Subscribers - 277',
+                                dataExtension: 'testExisting_dataExtension',
+                                autoAddSubscriber: false,
+                                updateSubscriber: true,
+                            },
+                        },
+                    ],
+                    'unexpected PATCH payload'
+                );
+                return;
+            });
+
+            it('Should not change anything if the transactionalEmail already matches the journey', async () => {
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail: no changes for its transactionalEmail testExisting_temail'
+                );
+                return;
+            });
+
+            it('Should warn and skip changes of name, description and folder', async () => {
+                // GIVEN name and description were changed and the journey is in another folder on the BU
+                await editTemailDeployFile((journey) => {
+                    journey.name = 'new name';
+                    journey.description = 'new description';
+                });
+                await editTemailOnBu((journey) => {
+                    journey.categoryId = 1;
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('warn', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(process.exitCode, 0, 'warnings should not fail the deploy');
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail: name and description of a Published transactional journey cannot be changed. Skipping that change.'
+                );
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail: folder of a Published transactional journey is not changed by deploy. Skipping that change; move it in Journey Builder instead.'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            for (const { title, edit, expected } of [
                 {
-                    definitionId: 'dsfdsafdsa-922c-4568-85a5-e5cc77efc3be',
+                    title: 'the transactionalEmail key',
+                    edit: (journey) => {
+                        journey.activities[0].configurationArguments.r__transactionalEmail_key =
+                            'otherKey';
+                    },
+                    expected:
+                        'Cannot change the transactionalEmail key (event definition key) of a Published transactional journey from testExisting_temail to otherKey.',
                 },
-                'pauseCallout-payload JSON was not equal expected'
-            );
-            assert.deepEqual(
-                resumeCallout,
                 {
-                    definitionId: 'dsfdsafdsa-922c-4568-85a5-e5cc77efc3be',
+                    title: 'the channel',
+                    edit: (journey) => {
+                        journey.channel = 'sms';
+                    },
+                    expected:
+                        'Cannot change the channel of a Published transactional journey from email to sms.',
                 },
-                'resumeCallout-payload JSON was not equal expected'
-            );
+            ]) {
+                it(`Should refuse to change ${title} and explain how to recreate the journey`, async () => {
+                    await editTemailDeployFile(edit);
+                    handler.setOptions({ refresh: true });
+                    // WHEN
+                    const { messages } = await testUtils.runCapturing('error', () =>
+                        handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                    );
+                    // THEN
+                    assert.equal(process.exitCode, 1, 'refused change should fail the deploy');
+                    assert.isTrue(
+                        messages.some(
+                            (msg) =>
+                                msg.includes(expected) &&
+                                msg.includes(
+                                    `Run 'mcdev delete testInstance/testBU -m transactionalEmail:"testExisting_temail"' to delete the journey and its transactionalEmail, then 'mcdev deploy testInstance/testBU -m journey:"testExisting_temail" --publish' to create both again.`
+                                )
+                        ),
+                        'refusal should explain how to recreate the journey'
+                    );
+                    assert.deepEqual(
+                        getTemailWriteCalls(),
+                        { pause: [], resume: [], patch: [], put: [] },
+                        'nothing should have been changed'
+                    );
+                    return;
+                });
+            }
 
-            assert.equal(
-                testUtils.getAPIHistoryLength(),
-                64,
-                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
-            );
-            return;
+            it('Should update a multi-step journey as usual and the transactionalEmail of a published transactional journey with --refresh', async () => {
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                        'testExisting_asset_templatebasedemail';
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const deploy = await handler.deploy(
+                    'testInstance/testBU',
+                    ['journey'],
+                    ['testExisting_journey_Multistep', 'testExisting_temail']
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.deepEqual(
+                    Object.keys(deploy['testInstance/testBU']?.journey),
+                    ['testExisting_journey_Multistep'],
+                    'only the multi-step journey should have been upserted'
+                );
+                assert.isNull(
+                    testUtils.getRestCallout(
+                        'post',
+                        '/interaction/v1/interactions/publishAsync/%',
+                        false,
+                        true
+                    ),
+                    'multi-step journey should not have been published'
+                );
+                const calls = getTemailWriteCalls();
+                assert.equal(calls.patch.length, 1, 'transactionalEmail should have been updated');
+                assert.deepEqual(calls.put, [], 'transactional journey should not have been PUT');
+                return;
+            });
         });
 
         it('Should not pause or update a published transactional journey with --publish when an item it depends on failed in the same deploy', async () => {
@@ -952,6 +1272,11 @@ describe('type: journey', function () {
                     true
                 ),
                 'journey should not have been updated'
+            );
+            assert.deepEqual(
+                getTemailWriteCalls().patch,
+                [],
+                'transactionalEmail should not have been updated'
             );
             assert.isTrue(
                 messages.some((msg) =>
