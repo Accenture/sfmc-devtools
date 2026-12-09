@@ -8,6 +8,7 @@ import chaiFiles from 'chai-files';
 import cache from '../lib/util/cache.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
+import { Util } from '../lib/util/util.js';
 chai.use(chaiFiles);
 
 /**
@@ -516,14 +517,31 @@ describe('type: asset', () => {
 
         it('Should not update an asset with --matchName due to multiple potential matches', async () => {
             handler.setOptions({ matchName: true });
+            const infos = [];
+            const originalInfo = Util.logger.info;
+            Util.logger.info = (message) => {
+                infos.push(String(message));
+                return originalInfo.call(Util.logger, message);
+            };
             // WHEN
-            const deployResult = await handler.deploy(
-                'testInstance/testBU',
-                ['asset'],
-                ['testExisting_asset_html-matchNamFail']
-            );
+            let deployResult;
+            try {
+                deployResult = await handler.deploy(
+                    'testInstance/testBU',
+                    ['asset'],
+                    ['testExisting_asset_html-matchNamFail']
+                );
+            } finally {
+                Util.logger.info = originalInfo;
+            }
             // THEN
             assert.equal(process.exitCode, 1, 'deploy should have thrown an error');
+            // the skipped asset must still be counted as a possible update
+            assert.include(
+                infos,
+                'asset upsert: 0 of 0 created / 0 of 1 updated',
+                'upsert summary should count the skipped asset in the update total'
+            );
 
             // check how many items were deployed
             assert.equal(
