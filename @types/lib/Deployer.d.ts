@@ -120,13 +120,23 @@ export default class Deployer {
      * followed by the command to run once the failed items were fixed. Sets a non-zero exit code.
      *
      * @param {string} type metadata type of the skipped items
-     * @param {'publish'|'schedule'} action skipped action, matching the mcdev command to run it later
+     * @param {'publish'|'schedule'|'execute'} action skipped action, matching the mcdev command to run it later
      * @param {Object.<string, string[]>} skipped failed dependencies per skipped key (see {@link Deployer.getFailedDependencies})
      * @returns {void}
      */
-    static logSkippedItems(type: string, action: "publish" | "schedule", skipped: {
+    static logSkippedItems(type: string, action: "publish" | "schedule" | "execute", skipped: {
         [x: string]: string[];
     }): void;
+    /**
+     * Filters out items whose dependencies failed in the current deploy run, logs them via {@link Deployer.logSkippedItems},
+     * and returns the remaining keys.
+     *
+     * @param {string} type metadata type of the items
+     * @param {'publish'|'schedule'|'execute'} action skipped action, matching the mcdev command to run it later
+     * @param {string[]} keys keys to check
+     * @returns {string[]} keys without failed dependencies
+     */
+    static filterSkippedItems(type: string, action: "publish" | "schedule" | "execute", keys: string[]): string[];
     /**
      * Returns metadata of a business unit that is saved locally
      *

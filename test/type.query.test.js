@@ -7,6 +7,9 @@ import cache from '../lib/util/cache.js';
 import File from '../lib/util/file.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
+import DataExtension from '../lib/metadataTypes/DataExtension.js';
+import Query from '../lib/metadataTypes/Query.js';
+import { Util } from '../lib/util/util.js';
 chai.use(chaiFiles);
 
 describe('type: query', () => {
@@ -267,6 +270,73 @@ describe('type: query', () => {
                 testUtils.getAPIHistoryLength(),
                 11,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should not execute a query with --execute whose target dataExtension failed in the same deploy but execute the others', async () => {
+            handler.setOptions({ execute: true });
+            // let the update of testExisting_dataExtension fail
+            const originalDeUpdate = DataExtension.update;
+            DataExtension.update = async (metadata) => {
+                Util.logger.error(
+                    ` ☇ error updating dataExtension '${metadata.CustomerKey}': simulated failure`
+                );
+                return null;
+            };
+            // only testExisting_query depends on testExisting_dataExtension in this deploy
+            const originalGetJsonFromFS = Query.getJsonFromFS;
+            Query.getJsonFromFS = async (...args) => {
+                const metadata = await originalGetJsonFromFS.apply(Query, args);
+                if (metadata.testNew_query) {
+                    metadata.testNew_query.r__dataExtension_key =
+                        'testExisting_dataExtension_exclusion';
+                }
+                return metadata;
+            };
+            const executedBatches = [];
+            const originalQueryExecute = Query.execute;
+            Query.execute = async (keyArr) => {
+                executedBatches.push(keyArr);
+                return originalQueryExecute.call(Query, keyArr);
+            };
+            let deployed;
+            let messages;
+            try {
+                ({ result: deployed, messages } = await testUtils.runCapturing(
+                    ['error', 'warn'],
+                    () =>
+                        handler.deploy('testInstance/testBU', {
+                            dataExtension: ['testExisting_dataExtension'],
+                            query: ['testExisting_query', 'testNew_query'],
+                        })
+                ));
+            } finally {
+                DataExtension.update = originalDeUpdate;
+                Query.getJsonFromFS = originalGetJsonFromFS;
+                Query.execute = originalQueryExecute;
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'skipped execute should set a non-zero exit code');
+            assert.deepEqual(
+                Object.keys(deployed['testInstance/testBU']?.query || {}).toSorted(),
+                ['testExisting_query', 'testNew_query'],
+                'both queries should still have been deployed'
+            );
+            assert.deepEqual(
+                executedBatches,
+                [['testNew_query']],
+                'only the query without failed dependencies should have been executed'
+            );
+            assert.include(
+                messages,
+                ' ☇ skipping execute of query testExisting_query: depends on items that failed in this deploy: dataExtension:"testExisting_dataExtension"',
+                'skipped query should be logged with the failed dataExtension'
+            );
+            assert.include(
+                messages,
+                'mcdev execute testInstance/testBU -m "query:testExisting_query"',
+                'execute command for the skipped query should be logged'
             );
             return;
         });
