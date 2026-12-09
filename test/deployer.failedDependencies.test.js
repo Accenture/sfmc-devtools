@@ -197,4 +197,47 @@ describe('Deployer: failed items of a deploy run', () => {
             'mcdev publish testInstance/testBU -m "journey:key1" -m "journey:key2"'
         );
     });
+
+    it('filters out keys with failed dependencies and logs them for execute', async () => {
+        deployerAccess._registerFailedItems('dataExtension', ['deBad'], {});
+        const automationPackage = {
+            dataExtension: { deBad: { CustomerKey: 'deBad' } },
+            query: {
+                queryOk: { key: 'queryOk' },
+                queryBad: { key: 'queryBad', r__dataExtension_key: 'deBad' },
+            },
+            automation: {
+                autoOk: {
+                    key: 'autoOk',
+                    steps: [{ activities: [{ r__type: 'query', r__key: 'queryOk' }] }],
+                },
+                autoBad: {
+                    key: 'autoBad',
+                    steps: [{ activities: [{ r__type: 'query', r__key: 'queryBad' }] }],
+                },
+            },
+        };
+        Deployer.deployRun = {
+            buPath: 'testInstance/testBU',
+            failed: { dataExtension: new Set(['deBad']) },
+            references: deployerAccess._collectReferences(automationPackage),
+            items: structuredClone(automationPackage),
+        };
+        process.exitCode = 0;
+        const { result: executableKeys, messages } = await testUtils.runCapturing(
+            ['error', 'warn'],
+            async () => {
+                Util.startLogger(true);
+                return Deployer.filterSkippedItems('automation', 'execute', ['autoOk', 'autoBad']);
+            }
+        );
+        assert.deepEqual(executableKeys, ['autoOk']);
+        assert.equal(process.exitCode, 1, 'skipped items should set a non-zero exit code');
+        process.exitCode = 0;
+        assert.include(
+            messages,
+            ' ☇ skipping execute of automation autoBad: depends on items that failed in this deploy: dataExtension:"deBad"'
+        );
+        assert.include(messages, 'mcdev execute testInstance/testBU -m "automation:autoBad"');
+    });
 });
