@@ -7,6 +7,9 @@ import cache from '../lib/util/cache.js';
 import File from '../lib/util/file.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
+import { Util } from '../lib/util/util.js';
+import DataExtension from '../lib/metadataTypes/DataExtension.js';
+import { mock } from 'node:test';
 chai.use(chaiFiles);
 
 describe('type: dataExtension', () => {
@@ -177,6 +180,44 @@ describe('type: dataExtension', () => {
                 testUtils.getAPIHistoryLength(),
                 10,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should count a dataExtension without a definitive --matchName match as skipped update, not as filtered', async () => {
+            // GIVEN name matching finds an existing dataExtension but cannot use it (e.g. it is in another folder)
+            handler.setOptions({ matchName: true });
+            mock.method(DataExtension, 'getCacheMatchedByName', () => {
+                throw new Error('found match in cache by name but folder is different');
+            });
+            const infos = [];
+            const originalInfo = Util.logger.info;
+            Util.logger.info = (message) => {
+                infos.push(String(message));
+                return originalInfo.call(Util.logger, message);
+            };
+            // WHEN
+            let deployResult;
+            try {
+                deployResult = await handler.deploy('testInstance/testBU', ['dataExtension']);
+            } finally {
+                Util.logger.info = originalInfo;
+                mock.restoreAll();
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'deploy should have thrown an error');
+            assert.equal(
+                deployResult['testInstance/testBU']?.dataExtension
+                    ? Object.keys(deployResult['testInstance/testBU']?.dataExtension).length
+                    : 0,
+                1,
+                'only the dataExtension matched by key should be deployed'
+            );
+            // the new dataExtension is counted once, as a skipped update
+            assert.include(
+                infos,
+                'dataExtension upsert: 0 of 0 created / 1 of 2 updated',
+                'upsert summary should count the skipped dataExtension once in the update total'
             );
             return;
         });
