@@ -7,8 +7,10 @@ import globals from 'globals';
 
 const browserFiles = ['retrieve/**/*.js', 'deploy/**/*.js'];
 const nodeFiles = ['.mcdev-validations.js', 'lib/**/*.js', 'eslint.config.js'];
-// HTML processor children are server-side JavaScript, never browser or Node code.
+// HTML processor `*.js` children are server-side JavaScript (SSJS), never browser or Node code.
 const serverBlocks = ['**/*.html/*.js'];
+// Browser JavaScript the sfmc processor extracts from HTML <script> tags (eslint-plugin-sfmc >= 5.7.0).
+const htmlBrowserBlocks = ['**/*.html/browser-*.mjs'];
 const modernFiles = [...browserFiles, ...nodeFiles];
 
 export default [
@@ -26,7 +28,7 @@ export default [
     ...sfmc.unicornSsjs(unicorn),
     {
         ...js.configs.recommended,
-        files: modernFiles,
+        files: [...modernFiles, ...htmlBrowserBlocks],
         ignores: serverBlocks
     },
     {
@@ -35,7 +37,7 @@ export default [
         ignores: serverBlocks
     },
     {
-        files: modernFiles,
+        files: [...modernFiles, ...htmlBrowserBlocks],
         ignores: serverBlocks,
         rules: {
             'no-var': 'error',
