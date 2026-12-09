@@ -642,7 +642,7 @@ describe('type: query', () => {
             const resultFixKeys = await handler.fixKeys(
                 'testInstance/testBU',
                 ['query'],
-                ['testExisting_query_fixKeysSuffix', 'testExisting_query']
+                ['testExisting_query_fixKeysSuffix']
             );
             // THEN
             assert.equal(process.exitCode, 0, 'fixKeys should not have thrown an error');
@@ -682,8 +682,40 @@ describe('type: query', () => {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                14,
+                12,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should fixKeys for all given keys, not only the first one', async () => {
+            // WHEN
+            handler.setOptions({ keySuffix: '', skipInteraction: { fixKeysReretrieve: false } });
+            const resultFixKeys = await handler.fixKeys(
+                'testInstance/testBU',
+                ['query'],
+                [
+                    'testExisting_query',
+                    'testExisting_query_fixKeys',
+                    'testExisting_query_fixKeysSuffix',
+                ]
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'fixKeys should not have thrown an error');
+            const patchCallouts = testUtils.getRestCallout(
+                'patch',
+                '/automation/v1/queries/%',
+                true
+            );
+            assert.deepEqual(
+                patchCallouts.map((callout) => callout.key).toSorted(),
+                ['testExisting_query_fixedKeys', 'testExisting_query_fixedKeysSuffix'],
+                'every given key that does not match its name should have been sent with the new key'
+            );
+            assert.equal(
+                resultFixKeys['testInstance/testBU']['query'].length,
+                2,
+                'returned number of keys does not correspond to number of expected fixed keys'
             );
             return;
         });
