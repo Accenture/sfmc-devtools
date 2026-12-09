@@ -140,6 +140,18 @@ describe('CLI check for TYPE', function () {
     }
 });
 
+describe('CLI aliases of execute', function () {
+    this.timeout(30000);
+
+    it('runs execute for each alias, including runOnce', () => {
+        const aliases = ['exec', 'start', 'resume', 'runOnce'];
+        const results = runCli(aliases.map((alias) => [alias, 'cred/bu', '-m', 'query:key1']));
+        for (const [index, { calls }] of results.entries()) {
+            assert.deepEqual(calls, [['execute', 'cred/bu', { query: ['key1'] }]], aliases[index]);
+        }
+    });
+});
+
 describe('CLI deprecation notice for TYPE and KEY without --metadata', function () {
     this.timeout(30000);
 
