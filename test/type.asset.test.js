@@ -472,6 +472,22 @@ describe('type: asset', () => {
         });
 
         it('Should update an asset with --matchName', async () => {
+            // GIVEN the existing asset was retrieved under its old key
+            const basePath = './retrieve/testInstance/testBU/asset/block';
+            const oldKey = 'testExisting_asset_htmlblock';
+            const newKey = 'testExisting_asset_html-matchName';
+            await handler.retrieve('testInstance/testBU', ['asset'], [oldKey]);
+            assert.equal(
+                await File.pathExists(`${basePath}/${oldKey}.asset-block-meta.json`),
+                true,
+                'old asset json should exist before the deploy'
+            );
+            assert.equal(
+                await File.pathExists(`${basePath}/${oldKey}.asset-block-meta.html`),
+                true,
+                'old asset html should exist before the deploy'
+            );
+            const apiHistoryBefore = testUtils.getAPIHistoryLength();
             handler.setOptions({ matchName: true });
             // WHEN
             const deployResult = await handler.deploy(
@@ -503,12 +519,33 @@ describe('type: asset', () => {
             );
             assert.equal(
                 upsertCallout?.id,
-                currentCache.asset['testExisting_asset_htmlblock'].id,
+                currentCache.asset[newKey]?.id,
                 'id should be that of the existing testExisting_asset_htmlblock'
+            );
+            assert.equal(
+                currentCache.asset[oldKey],
+                undefined,
+                'cache should not list the asset under its old key anymore'
+            );
+            // the files of the old key are replaced by the ones of the new key
+            assert.equal(
+                await File.pathExists(`${basePath}/${oldKey}.asset-block-meta.json`),
+                false,
+                'old asset json should have been removed'
+            );
+            assert.equal(
+                await File.pathExists(`${basePath}/${oldKey}.asset-block-meta.html`),
+                false,
+                'old asset html should have been removed'
+            );
+            assert.equal(
+                await File.pathExists(`${basePath}/${newKey}.asset-block-meta.json`),
+                true,
+                'new asset json should have been saved'
             );
 
             assert.equal(
-                testUtils.getAPIHistoryLength(),
+                testUtils.getAPIHistoryLength() - apiHistoryBefore,
                 5,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
