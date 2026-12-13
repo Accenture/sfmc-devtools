@@ -220,18 +220,19 @@ export function mockSetup(isDeploy) {
     }
     // no need to execute this again if we ran it a 2nd time for deploy - already done in standard setup
     if (!isDeploy) {
-        // reset all options to default
-        const resetOptions = {};
-        // get known options and make sure none are set
-        for (const option in handler.knownOptions) {
-            resetOptions[option] = undefined;
+        // reset all options to default. This cannot go through handler.setOptions(): it ignores
+        // undefined values on purpose, so unset CLI arguments do not overwrite defaults.
+        for (const key of Object.keys(Util.OPTIONS)) {
+            delete Util.OPTIONS[key];
         }
-        // Only the argument-free npm test runner opts into mcdev's errors-only logging.
-        resetOptions.silent = process.env.MCDEV_FULL_TEST_SUITE === '1';
-        resetOptions.debug = false;
-        resetOptions.noLogFile = true;
-
-        handler.setOptions(resetOptions);
+        // setOptions() stores --skipInteraction outside of Util.OPTIONS
+        Util.skipInteraction = null;
+        handler.setOptions({
+            // Only the argument-free npm test runner opts into mcdev's errors-only logging.
+            silent: process.env.MCDEV_FULL_TEST_SUITE === '1',
+            debug: false,
+            noLogFile: true,
+        });
     }
     File.prettierConfig = null;
     File.prettierConfigFileType = null;
