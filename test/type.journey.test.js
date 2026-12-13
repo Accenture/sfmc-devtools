@@ -216,6 +216,26 @@ describe('type: journey', function () {
                 input: `id:%23${id}/3`,
                 expected: { key: undefined, objectId: id, version: '3' },
             },
+            {
+                label: 'key/ (empty version)',
+                input: 'myKey/',
+                expected: { key: 'myKey', objectId: undefined, version: undefined },
+            },
+            {
+                label: 'id:/ (empty version)',
+                input: `id:${id}/`,
+                expected: { key: undefined, objectId: id, version: undefined },
+            },
+            {
+                label: '%23/ (empty version)',
+                input: `%23${id}/`,
+                expected: { key: undefined, objectId: id, version: undefined },
+            },
+            {
+                label: 'id:%23/ (empty version)',
+                input: `id:%23${id}/`,
+                expected: { key: undefined, objectId: id, version: undefined },
+            },
         ];
         for (const { label, input, expected } of cases) {
             it(`Should parse ${label} input`, () => {
@@ -384,6 +404,39 @@ describe('type: journey', function () {
                 testUtils.getAPIHistoryLength(),
                 21,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should retrieve a journey with key/ (empty version) exactly like with the plain key', async () => {
+            // WHEN
+            const retrieved = await handler.retrieve(
+                'testInstance/testBU',
+                ['journey'],
+                ['testExisting_journey_Multistep/']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.deepEqual(
+                Object.keys(retrieved['testInstance/testBU'].journey),
+                ['testExisting_journey_Multistep'],
+                'the journey should be returned under its plain key'
+            );
+            const journeyGets = testUtils
+                .getAPIHistory()
+                .get.map((call) => call.url)
+                .filter((url) => url.startsWith('/interaction/v1/interactions/key:'));
+            assert.deepEqual(
+                journeyGets,
+                [
+                    '/interaction/v1/interactions/key:testExisting_journey_Multistep?extras=activities',
+                ],
+                'no versionNumber should be sent for an empty version'
+            );
+            assert.deepEqual(
+                await testUtils.getActualJson('testExisting_journey_Multistep', 'journey'),
+                await testUtils.getExpectedJson('9999999', 'journey', 'get-multistep'),
+                'returned JSON was not equal expected'
             );
             return;
         });
