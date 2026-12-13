@@ -510,8 +510,14 @@ describe('type: mobilePush', () => {
 
             const errors = [];
             const warnings = [];
+            const infos = [];
             const originalError = Util.logger.error;
             const originalWarn = Util.logger.warn;
+            const originalInfo = Util.logger.info;
+            Util.logger.info = (message) => {
+                infos.push(String(message));
+                return originalInfo.call(Util.logger, message);
+            };
             Util.logger.error = (message) => {
                 errors.push(String(message));
                 return originalError.call(Util.logger, message);
@@ -530,9 +536,15 @@ describe('type: mobilePush', () => {
             } finally {
                 Util.logger.error = originalError;
                 Util.logger.warn = originalWarn;
+                Util.logger.info = originalInfo;
                 await fs.writeJson(fixturePath, originalFixture);
             }
             assert.equal(process.exitCode, 1, 'deploy should have set an error exit code');
+            assert.include(
+                infos,
+                'mobilePush upsert: 0 of 0 created / 0 of 1 updated',
+                'upsert summary should count the skipped mobilePush in the update total'
+            );
             assert.lengthOf(
                 warnings.filter((message) =>
                     message.includes('name "testExisting_mobilePush_asset_DEV" is used by')
@@ -590,6 +602,35 @@ describe('type: mobilePush', () => {
                 (history.post || []).filter((request) => request.url === '/push/v1/message/'),
                 0,
                 'ambiguity must not fall through to create'
+            );
+        });
+
+        it('Should count an ambiguous MobilePush name as a skipped update without queuing it', async () => {
+            cache.initCache({ mid: 9999999, eid: 1111111 });
+            cache.setMetadata('mobilePush', {
+                targetOne: { id: 'targetOne', name: 'Duplicate Push' },
+                targetTwo: { id: 'targetTwo', name: 'Duplicate Push' },
+            });
+            const metadataMap = {
+                sourcePush: { id: 'sourcePush', name: 'Duplicate Push' },
+            };
+            const creates = [];
+            const updates = [];
+
+            let duplicateError;
+            try {
+                await MobilePush.createOrUpdate(metadataMap, 'sourcePush', false, updates, creates);
+            } catch (ex) {
+                duplicateError = ex;
+            }
+
+            assert.include(duplicateError?.message, 'targetOne');
+            assert.include(duplicateError?.message, 'targetTwo');
+            assert.equal(creates.length, 0, 'ambiguity must stop before any create is queued');
+            assert.deepEqual(
+                updates,
+                [null],
+                'ambiguity must count the item as a skipped update without queuing it'
             );
         });
 
