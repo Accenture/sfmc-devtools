@@ -48,7 +48,7 @@ declare class Journey extends MetadataType {
      *
      * @private
      * @param {string} input key or id of the journey, optionally followed by /<version>
-     * @returns {{key: string, objectId: string, version: string}} key is only set for key input, objectId only for id input, version only if one was appended
+     * @returns {{key: string, objectId: string, version: string}} key is only set for key input, objectId only for id input, version only if one was appended; an empty version (trailing slash) counts as none
      */
     private static _parseKeyInput;
     /**
