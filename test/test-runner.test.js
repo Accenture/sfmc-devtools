@@ -180,6 +180,7 @@ describe('npm test logging boundary', () => {
         let optionsBackup;
         let levelBackup;
         let transportLevelBackup;
+        let skipInteractionBackup;
 
         beforeEach(() => {
             Util.startLogger(false, true);
@@ -187,6 +188,7 @@ describe('npm test logging boundary', () => {
             optionsBackup = Util.OPTIONS;
             levelBackup = Util.logger.level;
             transportLevelBackup = Util.loggerTransports.console.level;
+            skipInteractionBackup = Util.skipInteraction;
             Util.OPTIONS = {};
         });
 
@@ -200,6 +202,7 @@ describe('npm test logging boundary', () => {
             Util.OPTIONS = optionsBackup;
             Util.logger.level = levelBackup;
             Util.loggerTransports.console.level = transportLevelBackup;
+            Util.skipInteraction = skipInteractionBackup;
         });
 
         it('sets full-suite silent with debug false and leaves errors enabled', () => {
@@ -220,6 +223,22 @@ describe('npm test logging boundary', () => {
             assert.isTrue(Util.OPTIONS.noLogFile);
             assert.equal(Util.logger.level, 'info');
             assert.isTrue(Util.logger.isInfoEnabled());
+        });
+
+        it('clears options and skipInteraction left over from an earlier test', () => {
+            handler.setOptions({
+                keySuffix: '_DEV',
+                matchName: true,
+                skipInteraction: { fixKeysReretrieve: false },
+            });
+            Util.OPTIONS._fixSharedOnBu = true;
+            mockSetup();
+            assert.isUndefined(Util.OPTIONS.keySuffix);
+            assert.isUndefined(Util.OPTIONS.matchName);
+            assert.isUndefined(Util.OPTIONS.skipInteraction);
+            assert.isUndefined(Util.OPTIONS._fixSharedOnBu);
+            assert.isNull(Util.skipInteraction);
+            assert.isTrue(Util.OPTIONS.noLogFile);
         });
 
         it('allows explicit debug to override full-suite silent', () => {
@@ -246,5 +265,34 @@ describe('npm test logging boundary', () => {
                 Util.logger.info = originalInfo;
             }
         });
+    });
+});
+
+describe('Mcdev.knownOptions', () => {
+    // set internally by mcdev, never passed in by the user
+    const internalOptions = new Set(['_multiBuExecution', '_fixSharedOnBu', 'loggerLevel']);
+
+    it('lists every option that lib/ reads via Util.OPTIONS', () => {
+        const libDir = new URL('../lib/', import.meta.url);
+        const readOptions = new Set();
+        for (const entry of fs.readdirSync(libDir, { recursive: true })) {
+            const file = String(entry);
+            if (!file.endsWith('.js')) {
+                continue;
+            }
+            const source = fs.readFileSync(new URL(file.replaceAll('\\', '/'), libDir), 'utf8');
+            for (const match of source.matchAll(/Util\.OPTIONS(?:\?\.|\.)([A-Za-z_$][\w$]*)/g)) {
+                readOptions.add(match[1]);
+            }
+        }
+        const missing = [...readOptions].filter(
+            (option) => !internalOptions.has(option) && !handler.knownOptions.includes(option)
+        );
+        assert.isAbove(readOptions.size, 0, 'no Util.OPTIONS reads found in lib/');
+        assert.deepEqual(
+            missing,
+            [],
+            'add these options to Mcdev.knownOptions in lib/index.js, otherwise setOptions() ignores them'
+        );
     });
 });
