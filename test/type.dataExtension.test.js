@@ -223,6 +223,79 @@ describe('type: dataExtension', () => {
             return;
         });
 
+        it('Should only count the dataExtensions that --noUpdate really skipped in its skip message', async () => {
+            // GIVEN one dataExtension is matched by key and another one has no definitive --matchName match
+            handler.setOptions({ noUpdate: true, matchName: true });
+            mock.method(DataExtension, 'getCacheMatchedByName', () => {
+                throw new Error('found match in cache by name but folder is different');
+            });
+            const infos = [];
+            const originalInfo = Util.logger.info;
+            Util.logger.info = (message) => {
+                infos.push(String(message));
+                return originalInfo.call(Util.logger, message);
+            };
+            // WHEN
+            try {
+                await handler.deploy('testInstance/testBU', ['dataExtension']);
+            } finally {
+                Util.logger.info = originalInfo;
+                mock.restoreAll();
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'deploy should have thrown an error');
+            assert.include(
+                infos,
+                ' ☇ skipping update of 1 dataExtension: --noUpdate flag is set',
+                'skip message should not count the dataExtension that was skipped due to an error'
+            );
+            assert.include(
+                infos,
+                'dataExtension upsert: 0 of 0 created / 0 of 2 updated',
+                'upsert summary should still count both dataExtensions in the update total'
+            );
+            assert.lengthOf(
+                testUtils.getSoapCallouts('Update', 'DataExtension', true) || [],
+                0,
+                'no update request should be sent'
+            );
+            return;
+        });
+
+        it('Should not print the --noUpdate skip message if all dataExtension updates were skipped for other reasons', async () => {
+            // GIVEN loading the existing fields of the only dataExtension to update fails
+            handler.setOptions({ noUpdate: true });
+            mock.method(DataExtensionField, 'prepareDeployColumnsOnUpdate', () => {
+                throw new Error('could not load existing fields');
+            });
+            const infos = [];
+            const originalInfo = Util.logger.info;
+            Util.logger.info = (message) => {
+                infos.push(String(message));
+                return originalInfo.call(Util.logger, message);
+            };
+            // WHEN
+            try {
+                await handler.deploy('testInstance/testBU', ['dataExtension']);
+            } finally {
+                Util.logger.info = originalInfo;
+                mock.restoreAll();
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'deploy should have thrown an error');
+            assert.lengthOf(
+                infos.filter((message) => message.includes('--noUpdate flag is set')),
+                0,
+                'skip message should not be printed as --noUpdate skipped nothing'
+            );
+            assert.include(
+                infos,
+                'dataExtension upsert: 1 of 1 created / 0 of 1 updated',
+                'upsert summary should be unchanged'
+            );
+            return;
+        });
+
         it('Should not send the update of a dataExtension whose field preparation failed and count it once as skipped update', async () => {
             // GIVEN loading the existing fields of the dataExtension to update fails
             mock.method(DataExtensionField, 'prepareDeployColumnsOnUpdate', () => {
