@@ -808,6 +808,74 @@ describe('type: automation', function () {
             );
             return;
         });
+
+        it('Should not execute an automation with --execute whose activity failed in the same deploy but execute the others', async () => {
+            // WHEN
+            handler.setOptions({ execute: true });
+            // let the update of testExisting_query fail
+            const originalQueryUpdate = Query.update;
+            Query.update = async (metadata) => {
+                Util.logger.error(` ☇ error updating query '${metadata.key}': simulated failure`);
+                return null;
+            };
+            // only testExisting_automation uses testExisting_query in this deploy
+            const originalGetJsonFromFS = Automation.getJsonFromFS;
+            Automation.getJsonFromFS = async (...args) => {
+                const metadata = await originalGetJsonFromFS.apply(Automation, args);
+                for (const step of metadata.testNew_automation?.steps || []) {
+                    step.activities = step.activities.filter(
+                        (activity) => activity.r__type !== 'query'
+                    );
+                }
+                return metadata;
+            };
+            const executedBatches = [];
+            const originalAutomationExecute = Automation.execute;
+            Automation.execute = async (keyArr) => {
+                executedBatches.push(keyArr);
+                return originalAutomationExecute.call(Automation, keyArr);
+            };
+            let deployed;
+            let messages;
+            try {
+                ({ result: deployed, messages } = await testUtils.runCapturing(
+                    ['error', 'warn'],
+                    () =>
+                        handler.deploy('testInstance/testBU', {
+                            query: ['testExisting_query'],
+                            automation: ['testExisting_automation', 'testNew_automation'],
+                            verification: ['testNew_automation__s1.7'],
+                        })
+                ));
+            } finally {
+                Query.update = originalQueryUpdate;
+                Automation.getJsonFromFS = originalGetJsonFromFS;
+                Automation.execute = originalAutomationExecute;
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'skipped execute should set a non-zero exit code');
+            assert.deepEqual(
+                Object.keys(deployed['testInstance/testBU']?.automation || {}).toSorted(),
+                ['testExisting_automation', 'testNew_automation'],
+                'both automations should still have been deployed'
+            );
+            assert.deepEqual(
+                executedBatches,
+                [['testNew_automation']],
+                'only the automation without failed activities should have been executed'
+            );
+            assert.include(
+                messages,
+                ' ☇ skipping execute of automation testExisting_automation: depends on items that failed in this deploy: query:"testExisting_query"',
+                'skipped automation should be logged with the failed activity'
+            );
+            assert.include(
+                messages,
+                'mcdev execute testInstance/testBU -m "automation:testExisting_automation"',
+                'execute command for the skipped automation should be logged'
+            );
+            return;
+        });
     });
 
     describe('FixKeys ================', () => {
