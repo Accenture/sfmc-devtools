@@ -4436,5 +4436,70 @@ describe('type: journey', function () {
                 'keyB should log version 3'
             );
         });
+
+        it('Should audit journeys one after another so that each header is followed by its own versions', async () => {
+            Journey.retrieveForCache = async () => getJourneyCache('Published');
+
+            // keyA's responses arrive later than keyB's would; all 5 versions of keyA are audited
+            const audited = await Journey.audit(['keyA', 'keyB/3']);
+
+            assert.deepEqual(audited, ['keyA', 'keyB'], 'both journeys should be audited');
+            assert.deepEqual(
+                infos.map((message) => message.split('\n', 2)[0]),
+                [
+                    ' - Audit log for journey keyA / Journey A',
+                    ' - Version 5:',
+                    ' - Version 4:',
+                    ' - Version 3:',
+                    ' - Version 2:',
+                    ' - Version 1:',
+                    ' - Audit log for journey keyB / Journey B',
+                    ' - Version 3:',
+                ],
+                'header of each journey should be directly followed by its own version blocks'
+            );
+            assert.deepEqual(
+                requests,
+                [
+                    '/interaction/v1/interactions/id-A/audit/all?versionNumber=5',
+                    '/interaction/v1/interactions/id-A/audit/all?versionNumber=4',
+                    '/interaction/v1/interactions/id-A/audit/all?versionNumber=3',
+                    '/interaction/v1/interactions/id-A/audit/all?versionNumber=2',
+                    '/interaction/v1/interactions/id-A/audit/all?versionNumber=1',
+                    '/interaction/v1/interactions/id-B/audit/all?versionNumber=3',
+                ],
+                'keyB should only be requested after keyA is done'
+            );
+        });
+
+        it('Should print the name of an audit entry if it differs from the current journey name', async () => {
+            Journey.retrieveForCache = async () => getJourneyCache('Published');
+            Journey.client.rest.getBulk = /** @type {typeof Journey.client.rest.getBulk} */ (
+                /** @type {unknown} */ (
+                    async (/** @type {string} */ uri) => {
+                        const response = await delayedResponse(uri);
+                        if (uri.includes('id-A')) {
+                            response.items[0].name = 'Journey A old name';
+                        }
+                        return response;
+                    }
+                )
+            );
+
+            await Journey.audit(['keyA/1', 'keyB/3']);
+
+            assert.deepEqual(
+                infos.filter((message) => message.startsWith(' - Version')),
+                [
+                    ' - Version 1:\n  - Publish version 1 - ' +
+                        Util.getGrayMsg('2026-12-08 10:00:00') +
+                        ': tester\n    Name: Journey A old name\n',
+                    ' - Version 3:\n  - Publish version 3 - ' +
+                        Util.getGrayMsg('2026-12-08 10:00:00') +
+                        ': tester\n',
+                ],
+                'only the entry with a different name should print its name, and no key'
+            );
+        });
     });
 });
