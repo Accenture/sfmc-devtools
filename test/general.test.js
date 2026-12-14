@@ -2613,6 +2613,145 @@ describe('GENERAL', () => {
                 }
             });
 
+            it('build empties the temporary template folder before it creates templates', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const staleTemplate = '.mcdev/template/query/stale_query.query-meta.json';
+                await fs.outputFile(staleTemplate, '{}');
+                const ownTemplate =
+                    (await config.getProperties()).directories.template + 'query/own.txt';
+                await fs.outputFile(ownTemplate, 'own');
+                const buildTemplateOriginal = handler.buildTemplate;
+                let staleTemplateSeen;
+                handler.buildTemplate = async () => {
+                    staleTemplateSeen = await fs.pathExists(staleTemplate);
+                    return {};
+                };
+                try {
+                    await handler.build(
+                        'testInstance/testBU',
+                        'ignored',
+                        { query: ['testExisting_query'] },
+                        ['testSourceMarket'],
+                        ['parent'],
+                        true
+                    );
+                    // THEN
+                    assert.equal(
+                        staleTemplateSeen,
+                        false,
+                        'template of an earlier run should have been removed before buildTemplate ran'
+                    );
+                    assert.equal(
+                        await fs.pathExists(ownTemplate),
+                        true,
+                        'the own template directory must not be touched'
+                    );
+                } finally {
+                    handler.buildTemplate = buildTemplateOriginal;
+                }
+            });
+
+            it('build removes the temporary template folder if no templates were created', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const buildTemplateOriginal = handler.buildTemplate;
+                handler.buildTemplate = async () => {
+                    await fs.outputFile('.mcdev/template/query/partial.query-meta.json', '{}');
+                    return {};
+                };
+                try {
+                    const result = await handler.build(
+                        'testInstance/testBU',
+                        'ignored',
+                        { query: ['testExisting_query'] },
+                        ['testSourceMarket'],
+                        ['parent'],
+                        true
+                    );
+                    // THEN
+                    assert.equal(result, undefined, 'build should not return a result');
+                    assert.equal(
+                        await fs.pathExists('.mcdev/template/'),
+                        false,
+                        'temporary template folder should have been removed'
+                    );
+                } finally {
+                    handler.buildTemplate = buildTemplateOriginal;
+                }
+            });
+
+            it('build removes the temporary template folder if buildDefinitionBulk throws', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const buildTemplateOriginal = handler.buildTemplate;
+                const buildDefinitionBulkOriginal = handler.buildDefinitionBulk;
+                handler.buildTemplate = async () => {
+                    await fs.outputFile(
+                        '.mcdev/template/query/testExisting_query.query-meta.json',
+                        '{}'
+                    );
+                    return { query: [{ key: 'testExisting_query' }] };
+                };
+                handler.buildDefinitionBulk = async () => {
+                    throw new Error('buildDefinitionBulk test error');
+                };
+                try {
+                    let caught;
+                    try {
+                        await handler.build(
+                            'testInstance/testBU',
+                            'ignored',
+                            { query: ['testExisting_query'] },
+                            ['testSourceMarket'],
+                            ['parent'],
+                            true
+                        );
+                    } catch (ex) {
+                        caught = ex;
+                    }
+                    // THEN
+                    assert.equal(caught?.message, 'buildDefinitionBulk test error');
+                    assert.equal(
+                        await fs.pathExists('.mcdev/template/'),
+                        false,
+                        'temporary template folder should have been removed'
+                    );
+                } finally {
+                    handler.buildTemplate = buildTemplateOriginal;
+                    handler.buildDefinitionBulk = buildDefinitionBulkOriginal;
+                }
+            });
+
+            it('build keeps the original error if removing the temporary template folder fails', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const buildTemplateOriginal = handler.buildTemplate;
+                const removeOriginal = File.remove;
+                handler.buildTemplate = async () => {
+                    File.remove = async () => {
+                        throw new Error('remove test error');
+                    };
+                    throw new Error('buildTemplate test error');
+                };
+                try {
+                    let caught;
+                    try {
+                        await handler.build(
+                            'testInstance/testBU',
+                            'ignored',
+                            { query: ['testExisting_query'] },
+                            ['testSourceMarket'],
+                            ['parent'],
+                            true
+                        );
+                    } catch (ex) {
+                        caught = ex;
+                    }
+                    // THEN
+                    assert.equal(caught?.message, 'buildTemplate test error');
+                } finally {
+                    handler.buildTemplate = buildTemplateOriginal;
+                    File.remove = removeOriginal;
+                }
+            });
+
             it('skip build based on validation rule "filterPrefixByBu" with --fix without error', async () => {
                 const buName = 'testInstance/testBU';
                 const typeKeyCombo = {
