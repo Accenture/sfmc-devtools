@@ -13,6 +13,22 @@ import Query from '../lib/metadataTypes/Query.js';
 import { Util } from '../lib/util/util.js';
 chai.use(chaiFiles);
 
+/**
+ * helper that turns the schedule of testExisting_automation into one that runs only once
+ *
+ * @param {string} startDate local start date without timezone
+ * @returns {Promise.<void>} -
+ */
+async function mockRunOnlyOnce(startDate) {
+    // only changes the file in the mocked file system
+    const path =
+        'test/resources/9999999/legacy/v1/beta/bulk/automations/automation/definition/RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow/get-response.json';
+    const response = JSON.parse(await File.readFile(path, 'utf8'));
+    response.scheduleObject.startDate = startDate;
+    response.scheduleObject.iCalRecur = 'FREQ=DAILY;COUNT=1;INTERVAL=1';
+    await File.writeFile(path, JSON.stringify(response));
+}
+
 describe('type: automation', function () {
     // file-system heavy suite: keep it green on slow/loaded machines
     this.timeout(30_000);
@@ -1380,6 +1396,72 @@ describe('type: automation', function () {
                 Object.keys(scheduled).length,
                 0,
                 'automation was not supposed to be executed'
+            );
+            return;
+        });
+
+        it('Should schedule an automation that runs only once if its start date is in the future', async () => {
+            // GIVEN
+            await mockRunOnlyOnce(`${new Date().getFullYear() + 2}-01-15T10:00:00`);
+            // WHEN
+            const { result: scheduled, messages } = await testUtils.runCapturing('warn', () =>
+                handler.schedule('testInstance/testBU', ['automation'], ['testExisting_automation'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'schedule should not have thrown an error');
+            assert.deepEqual(
+                scheduled['testInstance/testBU']?.automation,
+                ['testExisting_automation'],
+                'automation should have been scheduled'
+            );
+            assert.lengthOf(
+                testUtils.getRestCallout(
+                    'post',
+                    '/legacy/v1/beta/bulk/automations/automation/definition/?action=schedule',
+                    true
+                ),
+                1,
+                'expected one schedule request'
+            );
+            assert.include(
+                messages,
+                'The automation will run only once. Please make sure this is intended and that the start date is in the future.',
+                'expected a warning about the single run'
+            );
+            return;
+        });
+
+        it('Should not schedule an automation that runs only once if its start date is in the past', async () => {
+            // GIVEN
+            await mockRunOnlyOnce('2022-07-30T00:00:00');
+            // WHEN
+            const { result: scheduled, messages } = await testUtils.runCapturing('error', () =>
+                handler.schedule('testInstance/testBU', ['automation'], ['testExisting_automation'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 1, 'schedule should have logged an error');
+            assert.isEmpty(
+                scheduled['testInstance/testBU']?.automation || [],
+                'automation should not have been scheduled'
+            );
+            assert.isEmpty(
+                testUtils.getRestCallout(
+                    'post',
+                    '/legacy/v1/beta/bulk/automations/automation/definition/?action=schedule',
+                    true,
+                    true
+                ) || [],
+                'no schedule request expected'
+            );
+            assert.isTrue(
+                messages.some(
+                    (message) =>
+                        message.includes('skipping automation testExisting_automation') &&
+                        message.includes(
+                            'The automation will run only once but its start date is in the past. While this can be saved, it cannot be scheduled.'
+                        )
+                ),
+                'expected the automation to be skipped with an error'
             );
             return;
         });
