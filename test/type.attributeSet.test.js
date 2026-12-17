@@ -416,6 +416,31 @@ describe('type: attributeSet', () => {
             return;
         });
 
+        it('Should not update an existing attributeSet with --noUpdate and log that it was skipped', async () => {
+            // GIVEN
+            handler.setOptions({ noUpdate: true });
+            await writeLinkedSetForDeploy((item) => {
+                item.name = 'testExisting_attributeSetLinked renamed';
+            });
+            // WHEN
+            const { messages } = await testUtils.deployCapturing('info', 'attributeSet', [
+                'testExisting_attributeSetLinked',
+            ]);
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.deepEqual(
+                messages.filter((msg) => msg.includes('--noUpdate flag is set')),
+                [' ☇ skipping update of 1 attributeSet: --noUpdate flag is set'],
+                'expected the skip message exactly once'
+            );
+            assert.lengthOf(
+                testUtils.getWriteRequests(),
+                0,
+                'no update request should have been made'
+            );
+            return;
+        });
+
         it('Should change the relationship cardinality of an existing attributeSet via its parent set', async () => {
             // GIVEN
             await writeLinkedSetForDeploy((item) => {
