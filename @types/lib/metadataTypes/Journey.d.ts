@@ -167,6 +167,23 @@ declare class Journey extends MetadataType {
      */
     static preDeployTasks(metadata: MetadataTypeItem): Promise<MetadataTypeItem>;
     /**
+     * helper for {@link Journey.preDeployTasks} that returns the key the journey gets on the BU
+     *
+     * @private
+     * @param {MetadataTypeItem} metadata journey from the deploy folder
+     * @returns {string} key including --keySuffix if that is set
+     */
+    private static _getKeyWithSuffix;
+    /**
+     * helper for {@link Journey.preDeployTasks} and {@link Journey.createOrUpdate}: keys of journeys are fixed, hence --keySuffix cannot be applied to a journey that exists under the key from the deploy folder.
+     * --changeKeyField and --changeKeyValue take precedence over --keySuffix and are refused by {@link MetadataType.createOrUpdate}.
+     *
+     * @private
+     * @param {MetadataTypeItem} metadata journey from the deploy folder
+     * @returns {boolean} true if --keySuffix would change the key of an existing journey
+     */
+    private static _isKeySuffixRefused;
+    /**
      * helper for {@link Journey.preDeployTasks}: checks a deploy of a transactional journey that is Published or Paused on the BU and prepares the update of its transactionalEmail.
      * The journey itself is never updated. Throws if the item has to be skipped.
      * Without --refresh or --publish, an item whose transactionalEmail would not change is skipped with an info message instead.
