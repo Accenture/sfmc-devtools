@@ -1375,6 +1375,88 @@ describe('type: journey', function () {
                 });
             }
 
+            for (const status of ['Published', 'Paused']) {
+                for (const { title, options } of [
+                    {
+                        title: '--changeKeyValue and --refresh',
+                        options: { changeKeyValue: 'updatedKey', refresh: true },
+                    },
+                    {
+                        title: '--changeKeyField and --refresh',
+                        options: { changeKeyField: 'name', refresh: true },
+                    },
+                    {
+                        title: '--changeKeyValue and --publish',
+                        options: {
+                            changeKeyValue: 'updatedKey',
+                            publish: true,
+                            skipStatusCheck: true,
+                        },
+                    },
+                    {
+                        title: '--changeKeyValue only',
+                        options: { changeKeyValue: 'updatedKey' },
+                    },
+                    { title: '--changeKeyField only', options: { changeKeyField: 'name' } },
+                    {
+                        title: '--changeKeyValue set to the current key',
+                        options: { changeKeyValue: 'testExisting_temail', refresh: true },
+                    },
+                    {
+                        title: '--changeKeyField set to a field without value',
+                        options: { changeKeyField: 'doesNotExist', refresh: true },
+                    },
+                ]) {
+                    it(`Should skip a ${status} transactional journey with an error and send nothing with ${title}`, async () => {
+                        // GIVEN the transactionalEmail would be changed by --refresh / --publish
+                        await editTemailOnBu((journey) => {
+                            journey.status = status;
+                        });
+                        if (options.refresh || options.publish) {
+                            await editTemailDeployFile((journey) => {
+                                journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                                    'testExisting_asset_templatebasedemail';
+                            });
+                        }
+                        handler.setOptions(options);
+                        // WHEN
+                        const { result: deploy, messages } = await testUtils.runCapturing(
+                            'error',
+                            () =>
+                                handler.deploy(
+                                    'testInstance/testBU',
+                                    ['journey'],
+                                    ['testExisting_temail']
+                                )
+                        );
+                        // THEN
+                        assert.equal(
+                            process.exitCode,
+                            1,
+                            'refused key change should set a non-zero exit code'
+                        );
+                        assert.deepEqual(
+                            messages.filter((msg) => msg.includes('--changeKeyField')),
+                            [
+                                ' - type journey does not support --changeKeyField and --changeKeyValue. Skipping change.',
+                            ],
+                            'same error as for other existing journeys should be logged once'
+                        );
+                        assert.deepEqual(
+                            Object.keys(deploy['testInstance/testBU']?.journey || {}),
+                            [],
+                            'journey should not have been deployed'
+                        );
+                        assert.deepEqual(
+                            getTemailWriteCalls(),
+                            { pause: [], resume: [], patch: [], put: [] },
+                            'nothing should have been changed'
+                        );
+                        return;
+                    });
+                }
+            }
+
             it('Should update a multi-step journey as usual and the transactionalEmail of a published transactional journey with --refresh', async () => {
                 await editTemailDeployFile((journey) => {
                     journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
