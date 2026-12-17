@@ -91,19 +91,40 @@ function getJourneyCache(status) {
     };
 }
 
-const temailDeployPath = 'deploy/testInstance/testBU/journey/testExisting_temail.journey-meta.json';
+/**
+ * @param {string} key journey key
+ * @returns {string} path of the journey in the deploy folder
+ */
+const getDeployPath = (key) => `deploy/testInstance/testBU/journey/${key}.journey-meta.json`;
 const journeyListPath = 'test/resources/9999999/interaction/v1/interactions/get-response.json';
 
 /**
  * changes the deploy file of the published transactional journey testExisting_temail
  *
  * @param {function(ReturnType<JSON['parse']>): void} edit changes the parsed journey
+ * @param {string} [key] key of the deploy file if it was renamed
  * @returns {Promise.<void>} -
  */
-async function editTemailDeployFile(edit) {
-    const journey = await fs.readJson(temailDeployPath);
+async function editTemailDeployFile(edit, key = 'testExisting_temail') {
+    const path = getDeployPath(key);
+    const journey = await fs.readJson(path);
     edit(journey);
-    await fs.writeJson(temailDeployPath, journey);
+    await fs.writeJson(path, journey);
+}
+
+/**
+ * gives a journey in the deploy folder another key
+ *
+ * @param {string} oldKey current key
+ * @param {string} newKey new key
+ * @param {string} [newFileName] file name if it differs from the new key
+ * @returns {Promise.<void>} -
+ */
+async function renameJourneyDeployFile(oldKey, newKey, newFileName = newKey) {
+    const journey = await fs.readJson(getDeployPath(oldKey));
+    journey.key = newKey;
+    await fs.writeJson(getDeployPath(newFileName), journey);
+    await fs.remove(getDeployPath(oldKey));
 }
 
 /**
@@ -112,9 +133,20 @@ async function editTemailDeployFile(edit) {
  * @param {function(ReturnType<JSON['parse']>): void} edit changes the parsed journey
  * @returns {Promise.<void>} -
  */
-async function editTemailOnBu(edit) {
+function editTemailOnBu(edit) {
+    return editJourneyOnBu('testExisting_temail', edit);
+}
+
+/**
+ * changes a journey as returned by the journey list (used for the cache)
+ *
+ * @param {string} key journey key
+ * @param {function(ReturnType<JSON['parse']>): void} edit changes the parsed journey
+ * @returns {Promise.<void>} -
+ */
+async function editJourneyOnBu(key, edit) {
     const list = await fs.readJson(journeyListPath);
-    edit(list.items.find((item) => item.key === 'testExisting_temail'));
+    edit(list.items.find((item) => item.key === key));
     await fs.writeJson(journeyListPath, list);
 }
 
@@ -154,6 +186,58 @@ function getTemailWriteCalls() {
         patch: find('patch', '/messaging/v1/email/definitions/testExisting_temail'),
         put: find('put', '/interaction/v1/interactions/key:testExisting_temail'),
     };
+}
+
+/**
+ * returns all calls that write to journeys or transactionalEmails
+ *
+ * @returns {{method: string, url: string, key: string}[]} calls with the key in the request body
+ */
+function getWriteCalls() {
+    const history = testUtils.getAPIHistory();
+    return ['post', 'put', 'patch', 'delete'].flatMap((method) =>
+        (history[method] || [])
+            .filter(
+                (item) => item.url.startsWith('/interaction/') || item.url.startsWith('/messaging/')
+            )
+            .map((item) => ({
+                method,
+                url: item.url,
+                key: item.data ? JSON.parse(item.data).key : undefined,
+            }))
+    );
+}
+
+/**
+ * deploys a journey that exists under its key on the BU and asserts that --keySuffix is refused
+ *
+ * @param {string} key journey key
+ * @returns {Promise.<void>} -
+ */
+async function assertKeySuffixRefused(key) {
+    const { result: deploy, messages } = await testUtils.runCapturing(['info', 'error'], () =>
+        handler.deploy('testInstance/testBU', ['journey'], [key])
+    );
+    assert.equal(process.exitCode, 1, 'refused key change should set a non-zero exit code');
+    assert.lengthOf(
+        messages.filter((msg) =>
+            msg.includes(
+                `type journey does not support --keySuffix for existing items: ${key} exists on the BU and its key cannot be changed`
+            )
+        ),
+        1,
+        'error should be logged once'
+    );
+    assert.isFalse(
+        messages.some((msg) => msg.includes('Changing journey key')),
+        'key change should not be announced'
+    );
+    assert.deepEqual(
+        Object.keys(deploy['testInstance/testBU']?.journey || {}),
+        [],
+        'journey should not have been deployed'
+    );
+    assert.deepEqual(getWriteCalls(), [], 'nothing should have been changed');
 }
 
 describe('type: journey', function () {
@@ -1030,6 +1114,77 @@ describe('type: journey', function () {
             return;
         });
 
+        for (const { title, key, status } of [
+            { title: 'Quicksend Draft', key: 'testExisting_journey_Quicksend' },
+            { title: 'Multistep Draft', key: 'testExisting_journey_Multistep' },
+            {
+                title: 'Multistep Published',
+                key: 'testExisting_journey_Multistep',
+                status: 'Published',
+            },
+            { title: 'Transactional Draft', key: 'testExisting_temail_notPublished' },
+        ]) {
+            it(`Should skip an existing journey (${title}) with an error and send nothing with --keySuffix`, async () => {
+                if (status) {
+                    await editJourneyOnBu(key, (journey) => {
+                        journey.status = status;
+                    });
+                }
+                handler.setOptions({ keySuffix: '_DEV' });
+                await assertKeySuffixRefused(key);
+                return;
+            });
+        }
+
+        it('Should create a new transactional journey with --keySuffix', async () => {
+            handler.setOptions({ keySuffix: '_DEV' });
+            // WHEN
+            await handler.deploy(
+                'testInstance/testBU',
+                ['journey'],
+                ['testNew_temail_notPublished']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.deepEqual(
+                getWriteCalls().map(({ method, url, key }) => ({ method, url, key })),
+                [
+                    {
+                        method: 'post',
+                        url: '/interaction/v1/interactions/',
+                        key: 'testNew_temail_notPublished_DEV',
+                    },
+                ],
+                'journey should have been created with the suffix'
+            );
+            return;
+        });
+
+        for (const fileKey of ['testExisting_journey', 'testExisting_journey_Multistep']) {
+            it(`Should update a Draft journey that has the key with --keySuffix on the BU if the key in the file is ${fileKey}`, async () => {
+                if (fileKey !== 'testExisting_journey_Multistep') {
+                    await renameJourneyDeployFile('testExisting_journey_Multistep', fileKey);
+                }
+                handler.setOptions({ keySuffix: '_Multistep' });
+                // WHEN
+                await handler.deploy('testInstance/testBU', ['journey'], [fileKey]);
+                // THEN
+                assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+                assert.deepEqual(
+                    getWriteCalls().map(({ method, url, key }) => ({ method, url, key })),
+                    [
+                        {
+                            method: 'put',
+                            url: '/interaction/v1/interactions/key:testExisting_journey_Multistep',
+                            key: 'testExisting_journey_Multistep',
+                        },
+                    ],
+                    'journey should have been updated'
+                );
+                return;
+            });
+        }
+
         describe('published or paused transactional journey ================', () => {
             const definitionId = { definitionId: 'dsfdsafdsa-922c-4568-85a5-e5cc77efc3be' };
 
@@ -1456,6 +1611,215 @@ describe('type: journey', function () {
                     });
                 }
             }
+
+            for (const status of ['Published', 'Paused']) {
+                it(`Should not update a ${status} transactional journey that has the key with --keySuffix on the BU`, async () => {
+                    // GIVEN the deploy file has the key without suffix and the email was changed
+                    await renameJourneyDeployFile('testExisting_temail', 'testExisting');
+                    await editTemailDeployFile((journey) => {
+                        journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                            'testExisting_asset_templatebasedemail';
+                    }, 'testExisting');
+                    await editTemailOnBu((journey) => {
+                        journey.status = status;
+                    });
+                    handler.setOptions({ keySuffix: '_temail' });
+                    // WHEN
+                    const { result: deploy, messages } = await testUtils.runCapturing('error', () =>
+                        handler.deploy('testInstance/testBU', ['journey'], ['testExisting'])
+                    );
+                    // THEN
+                    assert.equal(
+                        process.exitCode,
+                        1,
+                        'skipped journey should set a non-zero exit code'
+                    );
+                    assert.isTrue(
+                        messages.some((msg) =>
+                            msg.includes(
+                                `Not updating ${status} transactional journey: the update changes its live transactionalEmail. Run deploy with --refresh or --publish to update it.`
+                            )
+                        ),
+                        'same error as for a live journey with the key from the file should be logged'
+                    );
+                    assert.deepEqual(
+                        Object.keys(deploy['testInstance/testBU']?.journey || {}),
+                        [],
+                        'journey should not have been deployed'
+                    );
+                    assert.deepEqual(getWriteCalls(), [], 'nothing should have been changed');
+                    return;
+                });
+
+                for (const option of ['refresh', 'publish']) {
+                    it(`Should only update the transactionalEmail of a ${status} transactional journey that has the key with --keySuffix on the BU with --${option}`, async () => {
+                        // GIVEN the deploy file has the key without suffix and the email was changed
+                        await renameJourneyDeployFile('testExisting_temail', 'testExisting');
+                        await editTemailDeployFile((journey) => {
+                            journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                                'testExisting_asset_templatebasedemail';
+                        }, 'testExisting');
+                        await editTemailOnBu((journey) => {
+                            journey.status = status;
+                        });
+                        // surrounding spaces are ignored
+                        handler.setOptions({
+                            keySuffix: ' _temail ',
+                            [option]: true,
+                            skipStatusCheck: true,
+                        });
+                        // WHEN
+                        await handler.deploy('testInstance/testBU', ['journey'], ['testExisting']);
+                        // THEN
+                        assert.equal(
+                            process.exitCode,
+                            0,
+                            `deploy --keySuffix --${option} should not have thrown an error`
+                        );
+                        assert.deepEqual(
+                            getTemailWriteCalls(),
+                            {
+                                pause: status === 'Published' ? [definitionId] : [],
+                                resume: status === 'Published' ? [definitionId] : [],
+                                patch: [
+                                    {
+                                        content: {
+                                            customerKey: 'testExisting_asset_templatebasedemail',
+                                        },
+                                    },
+                                ],
+                                put: [],
+                            },
+                            'only the transactionalEmail should have been changed'
+                        );
+                        assert.equal(
+                            getWriteCalls().length,
+                            status === 'Published' ? 3 : 1,
+                            'no other write request expected'
+                        );
+                        assert.deepEqual(
+                            await testUtils.getActualJson('testExisting_temail', 'journey'),
+                            await testUtils.getExpectedJson(
+                                '9999999',
+                                'journey',
+                                'get-transactionalEmail'
+                            ),
+                            'journey should have been re-retrieved under its key on the BU'
+                        );
+                        return;
+                    });
+                }
+
+                for (const { title, options } of [
+                    { title: '--keySuffix and --refresh', options: { refresh: true } },
+                    {
+                        title: '--keySuffix and --publish',
+                        options: { publish: true, skipStatusCheck: true },
+                    },
+                    { title: '--keySuffix only', options: {} },
+                ]) {
+                    it(`Should skip a ${status} transactional journey that has the key from the file with an error and send nothing with ${title}`, async () => {
+                        // GIVEN the transactionalEmail would be changed by --refresh / --publish
+                        await editTemailOnBu((journey) => {
+                            journey.status = status;
+                        });
+                        await editTemailDeployFile((journey) => {
+                            journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                                'testExisting_asset_templatebasedemail';
+                        });
+                        handler.setOptions({ keySuffix: '_DEV', ...options });
+                        // WHEN / THEN
+                        await assertKeySuffixRefused('testExisting_temail');
+                        return;
+                    });
+                }
+            }
+
+            it('Should name the key on the BU for deletion and the key from the file for deployment when a change is refused with --keySuffix', async () => {
+                await renameJourneyDeployFile('testExisting_temail', 'testExisting');
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.r__transactionalEmail_key =
+                        'otherKey';
+                }, 'testExisting');
+                handler.setOptions({ keySuffix: '_temail', refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting'])
+                );
+                // THEN
+                assert.equal(process.exitCode, 1, 'refused change should fail the deploy');
+                assert.isTrue(
+                    messages.some((msg) =>
+                        msg.includes(
+                            `Run 'mcdev delete testInstance/testBU -m transactionalEmail:"testExisting_temail"' to delete the journey and its transactionalEmail, then 'mcdev deploy testInstance/testBU -m journey:"testExisting" --keySuffix "_temail" --publish' to create both again.`
+                        )
+                    ),
+                    'refusal should explain how to recreate the journey'
+                );
+                assert.deepEqual(getWriteCalls(), [], 'nothing should have been changed');
+                return;
+            });
+
+            it('Should refuse --changeKeyValue together with --keySuffix if the journey has the key with the suffix on the BU', async () => {
+                await renameJourneyDeployFile('testExisting_temail', 'testExisting');
+                handler.setOptions({
+                    keySuffix: '_temail',
+                    changeKeyValue: 'updatedKey',
+                    refresh: true,
+                });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting'])
+                );
+                // THEN
+                assert.equal(process.exitCode, 1, 'refused key change should fail the deploy');
+                assert.include(
+                    messages,
+                    ' - type journey does not support --changeKeyField and --changeKeyValue. Skipping change.'
+                );
+                assert.deepEqual(getWriteCalls(), [], 'nothing should have been changed');
+                return;
+            });
+
+            it('Should find a published transactional journey with a percent sign in its key', async () => {
+                // GIVEN no transactionalEmail is linked to that key, which is reported once the journey was found
+                await renameJourneyDeployFile('testExisting_temail', '50% off', '50%25 off');
+                await editTemailOnBu((journey) => {
+                    journey.key = '50% off';
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['50% off'])
+                );
+                // THEN
+                assert.isTrue(
+                    messages.some((msg) =>
+                        msg.includes(
+                            `no transactionalEmail linked to it was found on the BU. Run 'mcdev delete testInstance/testBU -m journey:"50% off"', then 'mcdev deploy testInstance/testBU -m journey:"50% off" --publish' to create it again.`
+                        )
+                    ),
+                    'journey should have been found on the BU'
+                );
+                assert.deepEqual(getWriteCalls(), [], 'nothing should have been changed');
+                return;
+            });
+
+            it('Should treat a published transactional journey as usual if its key already ends with --keySuffix', async () => {
+                handler.setOptions({ keySuffix: '_temail', refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail: no changes for its transactionalEmail testExisting_temail'
+                );
+                assert.deepEqual(getWriteCalls(), [], 'nothing should have been changed');
+                return;
+            });
 
             it('Should update a multi-step journey as usual and the transactionalEmail of a published transactional journey with --refresh', async () => {
                 await editTemailDeployFile((journey) => {
