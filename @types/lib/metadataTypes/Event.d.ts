@@ -82,11 +82,11 @@ declare class Event extends MetadataType {
     /**
      * helper for {@link createOrUpdate}
      *
-     * @param {string} metadataKey key of item we are looking at
-     * @param {MetadataTypeItemDiff[]} metadataToUpdate list of items to update
-     * @param {MetadataTypeItem[]} metadataToCreate list of items to create
+     * @param {MetadataTypeItem} metadataItem item we are looking at
+     * @param {MetadataTypeItemDiff[]} metadataToUpdate list of items to update; contains null for items that were skipped earlier
+     * @param {MetadataTypeItem[]} metadataToCreate list of items to create; contains null for items that were skipped earlier
      */
-    static removeFromDeployment(metadataKey: string, metadataToUpdate: MetadataTypeItemDiff[], metadataToCreate: MetadataTypeItem[]): void;
+    static removeFromDeployment(metadataItem: MetadataTypeItem, metadataToUpdate: MetadataTypeItemDiff[], metadataToCreate: MetadataTypeItem[]): void;
     /**
      * parses retrieved Metadata before saving
      *
