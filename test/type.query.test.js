@@ -268,10 +268,10 @@ describe('type: query', () => {
             }
             // THEN
             assert.equal(process.exitCode, 1, 'deploy should have thrown an error');
-            assert.include(
-                infos,
-                ' ☇ skipping update of 1 query: --noUpdate flag is set',
-                'skip message should not count the query that was skipped due to an error'
+            assert.deepEqual(
+                infos.filter((message) => message.includes('--noUpdate flag is set')),
+                [' ☇ skipping update of 1 query: --noUpdate flag is set'],
+                'skip message should be printed once and not count the query that was skipped due to an error'
             );
             assert.include(
                 infos,

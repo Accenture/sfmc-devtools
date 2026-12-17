@@ -484,7 +484,7 @@ export function getWriteRequests() {
 /**
  * runs a deploy while capturing the given log level.
  *
- * @param {'warn'|'error'} level logger method to capture
+ * @param {'info'|'warn'|'error'} level logger method to capture
  * @param {string} type metadata type to deploy
  * @param {string[]} keys keys to deploy
  * @returns {Promise.<{result: object, messages: string[]}>} deploy result and captured messages
