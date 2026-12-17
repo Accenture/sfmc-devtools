@@ -550,6 +550,47 @@ describe('type: automation', function () {
             return;
         });
 
+        it('Should name the automation in the warning about a single run in the future', async () => {
+            // GIVEN
+            // only changes the file in the mocked file system
+            const path =
+                'deploy/testInstance/testBU/automation/testExisting_automation.automation-meta.json';
+            const automation = JSON.parse(await File.readFile(path, 'utf8'));
+            automation.schedule.startDate = `${new Date().getFullYear() + 2}-01-15T10:00:00`;
+            await File.writeFile(path, JSON.stringify(automation));
+            // WHEN
+            const { messages } = await testUtils.deployCapturing('warn', 'automation', [
+                'testExisting_automation',
+            ]);
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.deepEqual(
+                messages.filter((message) => message.includes('will run only once')),
+                [
+                    ' - automation testExisting_automation: will run only once. Please make sure this is intended and that the start date is in the future.',
+                ],
+                'expected one warning that names the automation'
+            );
+            return;
+        });
+
+        it('Should name the automation in the warning about a single run in the past', async () => {
+            // WHEN
+            const { messages } = await testUtils.deployCapturing('warn', 'automation', [
+                'testExisting_automation',
+            ]);
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.deepEqual(
+                messages.filter((message) => message.includes('will run only once')),
+                [
+                    ' - automation testExisting_automation: will run only once but its start date is in the past. While this can be saved, it cannot be scheduled.',
+                ],
+                'expected one warning that names the automation'
+            );
+            return;
+        });
+
         it('Should update & schedule an automation with --schedule option', async () => {
             // WHEN
             handler.setOptions({ schedule: true });
@@ -1425,7 +1466,7 @@ describe('type: automation', function () {
             );
             assert.include(
                 messages,
-                'The automation will run only once. Please make sure this is intended and that the start date is in the future.',
+                ' - automation testExisting_automation: will run only once. Please make sure this is intended and that the start date is in the future.',
                 'expected a warning about the single run'
             );
             return;
@@ -1453,15 +1494,12 @@ describe('type: automation', function () {
                 ) || [],
                 'no schedule request expected'
             );
-            assert.isTrue(
-                messages.some(
-                    (message) =>
-                        message.includes('skipping automation testExisting_automation') &&
-                        message.includes(
-                            'The automation will run only once but its start date is in the past. While this can be saved, it cannot be scheduled.'
-                        )
-                ),
-                'expected the automation to be skipped with an error'
+            assert.deepEqual(
+                messages.filter((message) => message.includes('will run only once')),
+                [
+                    ' ☇ skipping automation testExisting_automation (Will run every hour, effective 5-3-2025 at 10:45  through Wednesday 7 June 2079): will run only once but its start date is in the past. While this can be saved, it cannot be scheduled.',
+                ],
+                'expected the automation to be skipped with an error that names it once'
             );
             return;
         });
