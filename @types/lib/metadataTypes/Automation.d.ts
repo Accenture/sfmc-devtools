@@ -209,10 +209,11 @@ declare class Automation extends MetadataType {
      * based on combination of ical string and start/end dates.
      *
      * @param {AutomationSchedule} scheduleObject child of automation metadata used for scheduling
+     * @param {string} key automation key, used to name the automation in warnings
      * @param {boolean} [errorOnNotSchedulable] used if run for schedule command
      * @returns {void} throws and error in case of problems
      */
-    static _checkSchedule(scheduleObject: AutomationSchedule, errorOnNotSchedulable?: boolean): void;
+    static _checkSchedule(scheduleObject: AutomationSchedule, key: string, errorOnNotSchedulable?: boolean): void;
     /**
      * used to convert dates to the system timezone required for startDate
      *
