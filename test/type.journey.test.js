@@ -1427,6 +1427,231 @@ describe('type: journey', function () {
                 return;
             });
 
+            it('Should remove the data extension from the transactionalEmail with --refresh if the journey no longer has one', async () => {
+                // GIVEN the data extension was removed from the journey
+                await editTemailDeployFile((journey) => {
+                    delete journey.activities[0].metaData.highThroughput.r__dataExtension_key;
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    {
+                        pause: [definitionId],
+                        resume: [definitionId],
+                        patch: [
+                            {
+                                subscriptions: {
+                                    list: 'All Subscribers - 277',
+                                    dataExtension: '',
+                                    autoAddSubscriber: true,
+                                    updateSubscriber: true,
+                                },
+                            },
+                        ],
+                        put: [],
+                    },
+                    'data extension should have been sent as an empty string, which removes it'
+                );
+                assert.isTrue(
+                    messages.some((msg) =>
+                        msg.includes(
+                            'subscriptions.dataExtension "testExisting_dataExtension" → ""'
+                        )
+                    ),
+                    'removal should be logged'
+                );
+                return;
+            });
+
+            it('Should also remove the data extension if the journey has no highThroughput object', async () => {
+                // GIVEN the object that holds the data extension was removed from the journey
+                await editTemailDeployFile((journey) => {
+                    delete journey.activities[0].metaData.highThroughput;
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                await handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail']);
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.equal(
+                    getTemailWriteCalls().patch[0]?.subscriptions?.dataExtension,
+                    '',
+                    'data extension should have been removed'
+                );
+                return;
+            });
+
+            it('Should skip a published transactional journey with an error if its data extension was removed and neither --refresh nor --publish is set', async () => {
+                // GIVEN the data extension was removed from the journey
+                await editTemailDeployFile((journey) => {
+                    delete journey.activities[0].metaData.highThroughput.r__dataExtension_key;
+                });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    1,
+                    'skipped journey should set a non-zero exit code'
+                );
+                assert.isTrue(
+                    messages.some((msg) =>
+                        msg.includes(
+                            'Not updating Published transactional journey: the update changes its live transactionalEmail.'
+                        )
+                    ),
+                    'removal should count as a change of the transactionalEmail'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            for (const refresh of [false, true]) {
+                it(`Should report no changes if neither the journey nor its transactionalEmail has a data extension${refresh ? ' with --refresh' : ''}`, async () => {
+                    // GIVEN no data extension on either side
+                    await editTemailDeployFile((journey) => {
+                        delete journey.activities[0].metaData.highThroughput.r__dataExtension_key;
+                    });
+                    await editTemailTransactionalEmailOnBu((transactionalEmail) => {
+                        delete transactionalEmail.subscriptions.dataExtension;
+                    });
+                    handler.setOptions({ refresh });
+                    // WHEN
+                    const { messages } = await testUtils.runCapturing(['info', 'warn'], () =>
+                        handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                    );
+                    // THEN
+                    assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+                    assert.include(
+                        messages,
+                        refresh
+                            ? ' - journey testExisting_temail: no changes for its transactionalEmail testExisting_temail'
+                            : ' ☇ skipping journey testExisting_temail: no changes to the journey or its transactionalEmail'
+                    );
+                    assert.deepEqual(
+                        getTemailWriteCalls(),
+                        { pause: [], resume: [], patch: [], put: [] },
+                        'nothing should have been changed'
+                    );
+                    return;
+                });
+            }
+
+            it('Should keep the data extension if the journey holds an id that retrieve could not resolve', async () => {
+                // GIVEN retrieve left the id of the data extension in the journey
+                await editTemailDeployFile((journey) => {
+                    delete journey.activities[0].metaData.highThroughput.r__dataExtension_key;
+                    journey.activities[0].metaData.highThroughput.dataExtensionId = 'unknown-id';
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail: no changes for its transactionalEmail testExisting_temail'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            it('Should keep a data extension with a warning that is not found on the BU', async () => {
+                // GIVEN the transactionalEmail uses a data extension that retrieve could not have written into the journey
+                await editTemailDeployFile((journey) => {
+                    delete journey.activities[0].metaData.highThroughput.r__dataExtension_key;
+                });
+                await editTemailTransactionalEmailOnBu((transactionalEmail) => {
+                    transactionalEmail.subscriptions.dataExtension = 'unknownDataExtension';
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('warn', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(process.exitCode, 0, 'warning should not fail the deploy');
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail: data extension unknownDataExtension of its transactionalEmail testExisting_temail was not found on the BU. Keeping it; remove it in Journey Builder instead.'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            it('Should show the reason of SFMC if the journey cannot be resumed after the update', async () => {
+                // GIVEN the email of the journey was changed and SFMC refuses to resume the journey
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                        'testExisting_asset_templatebasedemail';
+                });
+                handler.setOptions({ refresh: true });
+                const errorBody = {
+                    errors: [
+                        {
+                            errorCode: '121501',
+                            developerMessage:
+                                'MCMS_UTM_Validation_email_does_not_pass_validation: Content.customerKey: testExisting_temail contains validation errors.  Unable to activate definition.',
+                            additionalInfo: {},
+                        },
+                    ],
+                };
+                testUtils.mockRESTError(
+                    '/interaction/v1/interactions/transactional/resume',
+                    400,
+                    errorBody,
+                    'post'
+                );
+                // WHEN
+                const { messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.include(
+                    messages,
+                    ' - Resuming journey testExisting_temail / testExisting_temail failed: Request failed with status code 400: MCMS_UTM_Validation_email_does_not_pass_validation: Content.customerKey: testExisting_temail contains validation errors.  Unable to activate definition. (Code 121501)'
+                );
+                assert.include(
+                    messages,
+                    ` - journey testExisting_temail stays paused. Run 'mcdev resume testInstance/testBU -m journey:"testExisting_temail"'.`
+                );
+                return;
+            });
+
             it('Should not change anything if the transactionalEmail already matches the journey', async () => {
                 handler.setOptions({ refresh: true });
                 // WHEN
@@ -4900,6 +5125,58 @@ describe('type: journey', function () {
             ]);
             assert.include(infos, ' - ✅ resumed journey keyA/1');
             assert.include(infos, ' - ✅ resumed journey keyB/3');
+        });
+
+        it('Should show error code and text of SFMC if a multi-step journey cannot be resumed', async () => {
+            // GIVEN SFMC refuses to resume keyA with a reason and the request for keyB fails without a response
+            Journey.client = /** @type {typeof Journey.client} */ (
+                /** @type {unknown} */ ({
+                    rest: {
+                        post: async (/** @type {string} */ uri) => {
+                            const ex = new Error('Request failed with status code 400');
+                            if (uri.includes('id-A')) {
+                                Object.assign(ex, {
+                                    response: {
+                                        status: 400,
+                                        data: {
+                                            message: 'Journey cannot be resumed',
+                                            errorcode: 30000,
+                                        },
+                                    },
+                                });
+                            }
+                            throw ex;
+                        },
+                    },
+                })
+            );
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const originalError = Util.logger.error;
+            Util.logger.error = /** @type {typeof Util.logger.error} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let resumed;
+            try {
+                resumed = await Journey.execute(['keyA/1', 'keyB/3'], getJourneyCache('Paused'));
+            } finally {
+                Util.logger.error = originalError;
+            }
+            // THEN
+            assert.deepEqual(resumed, [], 'no journey should be resumed');
+            assert.include(
+                messages,
+                ' - Resuming journey keyA / Journey A failed: Request failed with status code 400: Journey cannot be resumed (Code 30000)'
+            );
+            assert.include(
+                messages,
+                ' - Resuming journey keyB / Journey B failed: Request failed with status code 400'
+            );
         });
 
         it('Should stop each journey with its own version', async () => {

@@ -285,6 +285,14 @@ declare class Journey extends MetadataType {
      */
     static audit(keyArr: string[]): Promise<string[]>;
     /**
+     * helper for {@link Journey.execute} that adds the reason SFMC gave for refusing to resume a journey
+     *
+     * @private
+     * @param {Error & {response?: {data?: {errors?: {errorCode?: string, developerMessage?: string, message?: string}[], message?: string, errorcode?: number}}}} ex error of the resume request
+     * @returns {string} error message including error code and text from the response body, if there is one
+     */
+    private static _getResumeError;
+    /**
      * TSD-specific refresh method that finds active TSDs and refreshes them
      *
      * @param {string[]} keyArr metadata keys
