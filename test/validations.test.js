@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { Util } from '../lib/util/util.js';
 let validation;
 let checkCustomRules;
 
@@ -108,6 +109,96 @@ describe('util: validations', () => {
         const good = await validation(definition, { key: 'good' }, '', null, root);
         assert.equal(good.myRule.failedMsg, 'failed for good');
         assert.equal(good.myRule.passed(), true);
+    });
+
+    for (const { label, thrown, expected } of [
+        { label: 'null', thrown: 'null', expected: 'null' },
+        { label: 'a string', thrown: "'plain text'", expected: 'plain text' },
+    ]) {
+        it(`gives a readable message when custom validation() throws ${label}`, async () => {
+            const root = await createRoot(
+                roots,
+                `export function validation() {\n    throw ${thrown};\n}\n`
+            );
+            await assert.rejects(validation(definition, { key: 'x' }, '', null, root), {
+                message: `validation() of .mcdev-validations.js failed for asset x: ${expected}`,
+            });
+        });
+    }
+
+    describe('with --skipValidation', () => {
+        const properties = { options: { validation: { deploy: { noGuidKeys: 'error' } } } };
+        const builtInRules = ['noAmpscriptHtmlTag', 'noGuidKeys', 'noRootFolder'];
+        let exitCode;
+        let options;
+        let warn;
+        let warnings;
+
+        beforeEach(() => {
+            exitCode = process.exitCode;
+            process.exitCode = 0;
+            options = Util.OPTIONS;
+            Util.OPTIONS = { skipValidation: true };
+            warnings = [];
+            warn = Util.logger.warn;
+            Util.logger.warn = (message) => {
+                warnings.push(String(message));
+                return Util.logger;
+            };
+        });
+
+        afterEach(() => {
+            Util.logger.warn = warn;
+            Util.OPTIONS = options;
+            process.exitCode = exitCode;
+        });
+
+        for (const { label, source } of [
+            { label: 'has a syntax error', source: 'export function validation( {\n' },
+            { label: 'does not export validation()', source: 'export const rules = {};\n' },
+        ]) {
+            it(`warns once and continues with the built-in rules when the file ${label}`, async () => {
+                const root = await createRoot(roots, source);
+
+                assert.equal(await checkCustomRules(properties, root), true);
+                assert.equal(process.exitCode, 0);
+                assert.equal(warnings.length, 1);
+                assert.match(
+                    warnings[0],
+                    /^Could not load custom validation rules from \.mcdev-validations\.js: /
+                );
+                for (const key of ['a', 'b']) {
+                    const rules = await validation(definition, { key }, '', null, root);
+                    assert.deepEqual(Object.keys(rules).toSorted(), builtInRules);
+                }
+                assert.equal(warnings.length, 1, 'the items should not repeat the warning');
+            });
+        }
+
+        it('warns and continues with the built-in rules when custom validation() throws', async () => {
+            const root = await createRoot(
+                roots,
+                `export function validation(definition, item) {
+    if (item.key === 'boom') {
+        throw new Error('rules file crashed');
+    }
+    return { myRule: { failedMsg: 'failed', passed: () => true } };
+}
+`
+            );
+            assert.equal(await checkCustomRules(properties, root), true);
+
+            const boom = await validation(definition, { key: 'boom' }, '', null, root);
+            assert.deepEqual(Object.keys(boom).toSorted(), builtInRules);
+            assert.deepEqual(warnings, [
+                'validation() of .mcdev-validations.js failed for asset boom: rules file crashed',
+            ]);
+            assert.equal(process.exitCode, 0);
+
+            const good = await validation(definition, { key: 'good' }, '', null, root);
+            assert.deepEqual(Object.keys(good).toSorted(), [...builtInRules, 'myRule'].toSorted());
+            assert.equal(warnings.length, 1);
+        });
     });
 
     describe('loading .mcdev-validations.js', () => {
