@@ -12,7 +12,7 @@ export function loadCustomRules(root?: string): Promise<void>;
  *
  * @param {object} properties content of .mcdevrc.json
  * @param {string} [root] project root containing .mcdev-validations.js
- * @returns {Promise.<boolean>} false if .mcdev-validations.js exists but cannot be loaded
+ * @returns {Promise.<boolean>} false if .mcdev-validations.js exists but cannot be loaded; with --skipValidation that is only a warning
  */
 export function checkCustomRules(properties: object, root?: string): Promise<boolean>;
 /**
