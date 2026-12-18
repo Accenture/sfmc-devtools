@@ -1598,6 +1598,113 @@ describe('type: automation', function () {
             return;
         });
 
+        it('Should log the automation as executed when Marketing Cloud started a run', async () => {
+            // WHEN
+            const { result: executedKeys, messages } = await testUtils.runCapturing(
+                ['info', 'warn'],
+                () =>
+                    handler.execute(
+                        'testInstance/testBU',
+                        ['automation'],
+                        ['testExisting_automation']
+                    )
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'execute should not have thrown an error');
+            assert.deepEqual(
+                executedKeys['testInstance/testBU']?.automation,
+                ['testExisting_automation'],
+                'automation was supposed to be executed'
+            );
+            assert.ok(
+                messages.includes(' - executed automation: testExisting_automation'),
+                'started run should be logged as executed'
+            );
+            assert.ok(
+                messages.includes('Executed 1 of 1 items'),
+                'summary should count the started run'
+            );
+            assert.ok(
+                messages.every((msg) => !msg.includes('was not executed')),
+                'a started run should not be reported as not executed'
+            );
+            return;
+        });
+
+        it('Should not report an automation as executed if Marketing Cloud accepted the start request without starting a run', async () => {
+            // WHEN
+            const { result: executedKeys, messages } = await testUtils.runCapturing(
+                ['info', 'warn'],
+                () =>
+                    handler.execute(
+                        'testInstance/testBU',
+                        ['automation'],
+                        ['testExisting_automation_notStarted']
+                    )
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'execute should not have thrown an error');
+            assert.deepEqual(
+                executedKeys['testInstance/testBU']?.automation ?? [],
+                [],
+                'automation was not supposed to be returned as executed'
+            );
+            assert.ok(
+                messages.includes(
+                    ' ☇ automation: testExisting_automation_notStarted was not executed: Marketing Cloud accepted the start request but did not start a run. Seen for automations whose schedule is paused and that were never started with "Run Once" in Automation Studio. Start it once there or activate its schedule (mcdev schedule), then execute it again.'
+                ),
+                'warning about the ignored start request should be logged'
+            );
+            assert.ok(
+                messages.every((msg) => !msg.startsWith(' - executed')),
+                'automation should not be logged as executed'
+            );
+            assert.ok(
+                messages.includes('Executed 0 of 1 items'),
+                'summary should not count the ignored start request'
+            );
+            return;
+        });
+
+        it('Should report an automation as already running if Marketing Cloud skipped the start request, and still execute the others', async () => {
+            // WHEN
+            const { result: executedKeys, messages } = await testUtils.runCapturing(
+                ['info', 'warn'],
+                () =>
+                    handler.execute(
+                        'testInstance/testBU',
+                        ['automation'],
+                        ['testExisting_automation_running', 'testExisting_automation']
+                    )
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'execute should not have thrown an error');
+            assert.deepEqual(
+                executedKeys['testInstance/testBU']?.automation,
+                ['testExisting_automation'],
+                'only the automation whose run was started should be returned'
+            );
+            assert.ok(
+                messages.includes(
+                    ' ☇ automation: testExisting_automation_running was not executed: it is already running and Marketing Cloud skipped this start request.'
+                ),
+                'warning about the running automation should be logged'
+            );
+            assert.ok(
+                messages.every((msg) => !msg.includes('did not start a run')),
+                'a running automation should not be reported as not started'
+            );
+            assert.ok(
+                messages.includes(' - executed automation: testExisting_automation'),
+                'the other automation should be logged as executed'
+            );
+            assert.ok(
+                messages.includes('Executed 1 of 2 items'),
+                'summary should only count the started run'
+            );
+            return;
+        });
+
         it('Should not runOnce executing an automation because key and --like was specified', async () => {
             handler.setOptions({ like: { key: 'testExisting%' } });
             const executedKeys = await handler.execute(
