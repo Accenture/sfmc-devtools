@@ -147,6 +147,13 @@ declare class Automation extends MetadataType {
      */
     static execute(keyArr: string[]): Promise<string[]>;
     /**
+     * helper for {@link Automation.execute} that reads from the response of a start request whether a run was started
+     *
+     * @param {object} response SOAP Perform response with OverallStatus OK
+     * @returns {'started'|'notStarted'|'alreadyRunning'} what Marketing Cloud did with the start request
+     */
+    static "__#private@#getStartOutcome"(response: object): "started" | "notStarted" | "alreadyRunning";
+    /**
      * Creates a single automation
      *
      * @param {AutomationItem} metadata single metadata entry

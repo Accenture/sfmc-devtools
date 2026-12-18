@@ -458,9 +458,10 @@ declare class MetadataType {
      * Used to execute a query/automation etc.
      *
      * @param {MetadataTypeItem} [metadataEntry] single metadata entry
+     * @param {boolean} [handleOutside] if OverallStatus OK does not prove that the item was executed this allows you to check the response and log the outcome outside of this generic method
      * @returns {Promise.<{key:string, response:object}>} metadata key and API response
      */
-    static executeSOAP(metadataEntry?: MetadataTypeItem): Promise<{
+    static executeSOAP(metadataEntry?: MetadataTypeItem, handleOutside?: boolean): Promise<{
         key: string;
         response: object;
     }>;
