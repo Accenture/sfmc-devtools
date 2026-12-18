@@ -5179,6 +5179,136 @@ describe('type: journey', function () {
             );
         });
 
+        it('Should show error code and text of SFMC if a multi-step journey cannot be paused', async () => {
+            // GIVEN SFMC refuses to pause keyA with a reason and the request for keyB fails without a response
+            Journey.client = /** @type {typeof Journey.client} */ (
+                /** @type {unknown} */ ({
+                    rest: {
+                        post: async (/** @type {string} */ uri) => {
+                            const ex = new Error('Request failed with status code 400');
+                            if (uri.includes('id-A')) {
+                                Object.assign(ex, {
+                                    response: {
+                                        status: 400,
+                                        data: {
+                                            message: 'Journey cannot be paused',
+                                            errorcode: 30000,
+                                        },
+                                    },
+                                });
+                            }
+                            throw ex;
+                        },
+                    },
+                })
+            );
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const originalError = Util.logger.error;
+            Util.logger.error = /** @type {typeof Util.logger.error} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let paused;
+            try {
+                paused = await Journey.pause(['keyA/1', 'keyB/3'], getJourneyCache('Published'));
+            } finally {
+                Util.logger.error = originalError;
+            }
+            // THEN
+            assert.deepEqual(paused, [], 'no journey should be paused');
+            assert.include(
+                messages,
+                ' - Pausing journey keyA / Journey A failed: Request failed with status code 400: Journey cannot be paused (Code 30000)'
+            );
+            assert.include(
+                messages,
+                ' - Pausing journey keyB / Journey B failed: Request failed with status code 400'
+            );
+        });
+
+        it('Should show error code and text of SFMC if a transactional journey cannot be paused', async () => {
+            // GIVEN keyA is a transactional journey and SFMC refuses to pause it with a reason
+            const journeyCache = getJourneyCache('Published');
+            journeyCache.metadata.keyA.definitionType = 'Transactional';
+            Journey.client = /** @type {typeof Journey.client} */ (
+                /** @type {unknown} */ ({
+                    rest: {
+                        post: async () => {
+                            throw Object.assign(new Error('Request failed with status code 400'), {
+                                response: {
+                                    status: 400,
+                                    data: {
+                                        errors: [
+                                            {
+                                                errorCode: '30000',
+                                                developerMessage: 'Definition cannot be paused',
+                                                additionalInfo: {},
+                                            },
+                                        ],
+                                    },
+                                },
+                            });
+                        },
+                    },
+                })
+            );
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const originalError = Util.logger.error;
+            Util.logger.error = /** @type {typeof Util.logger.error} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let paused;
+            try {
+                paused = await Journey.pause(['keyA'], journeyCache);
+            } finally {
+                Util.logger.error = originalError;
+            }
+            // THEN
+            assert.deepEqual(paused, [], 'the journey should not be paused');
+            assert.include(
+                messages,
+                ' - Pausing journey keyA / Journey A failed: Request failed with status code 400: Definition cannot be paused (Code 30000)'
+            );
+        });
+
+        it('Should name the resume in the error if a journey that is not paused shall be resumed', async () => {
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const originalError = Util.logger.error;
+            Util.logger.error = /** @type {typeof Util.logger.error} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let resumed;
+            try {
+                resumed = await Journey.execute(['keyA'], getJourneyCache('Published'));
+            } finally {
+                Util.logger.error = originalError;
+            }
+            // THEN
+            assert.deepEqual(resumed, [], 'the journey should not be resumed');
+            assert.deepEqual(requests, [], 'no request should be sent');
+            assert.include(
+                messages,
+                ' - Resuming journey keyA / Journey A failed: Cannot resume a journey in status Published'
+            );
+        });
+
         it('Should stop each journey with its own version', async () => {
             Journey.retrieveForCache = async () => getJourneyCache('Published');
 
