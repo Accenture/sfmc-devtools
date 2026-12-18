@@ -29,6 +29,21 @@ async function mockRunOnlyOnce(startDate) {
     await File.writeFile(path, JSON.stringify(response));
 }
 
+/**
+ * helper that turns the deployed automation and its legacy definition into one that runs only once
+ *
+ * @param {string} startDate local start date without timezone
+ * @returns {Promise.<void>} -
+ */
+async function mockDeployRunOnlyOnce(startDate) {
+    const path =
+        'deploy/testInstance/testBU/automation/testExisting_automation.automation-meta.json';
+    const automation = JSON.parse(await File.readFile(path, 'utf8'));
+    automation.schedule.startDate = startDate;
+    await File.writeFile(path, JSON.stringify(automation));
+    await mockRunOnlyOnce(startDate);
+}
+
 describe('type: automation', function () {
     // file-system heavy suite: keep it green on slow/loaded machines
     this.timeout(30_000);
@@ -579,6 +594,56 @@ describe('type: automation', function () {
             const { messages } = await testUtils.deployCapturing('warn', 'automation', [
                 'testExisting_automation',
             ]);
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.deepEqual(
+                messages.filter((message) => message.includes('will run only once')),
+                [
+                    ' - automation testExisting_automation: will run only once but its start date is in the past. While this can be saved, it cannot be scheduled.',
+                ],
+                'expected one warning that names the automation'
+            );
+            return;
+        });
+
+        it('Should warn only once about a future single run when deploying with --schedule', async () => {
+            // GIVEN
+            handler.setOptions({ schedule: true });
+            await mockDeployRunOnlyOnce(`${new Date().getFullYear() + 2}-01-15T10:00:00`);
+            // WHEN
+            const { messages } = await testUtils.runCapturing('warn', () =>
+                handler.deploy('testInstance/testBU', ['automation'], ['testExisting_automation'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.deepEqual(
+                messages.filter((message) => message.includes('will run only once')),
+                [
+                    ' - automation testExisting_automation: will run only once. Please make sure this is intended and that the start date is in the future.',
+                ],
+                'expected one warning that names the automation'
+            );
+            assert.lengthOf(
+                testUtils.getRestCallout(
+                    'post',
+                    '/legacy/v1/beta/bulk/automations/automation/definition/?action=schedule',
+                    true,
+                    true
+                ),
+                1,
+                'expected one schedule request'
+            );
+            return;
+        });
+
+        it('Should warn only once about a past single run when deploying with --schedule', async () => {
+            // GIVEN
+            handler.setOptions({ schedule: true });
+            await mockDeployRunOnlyOnce('2022-07-30T00:00:00');
+            // WHEN
+            const { messages } = await testUtils.runCapturing('warn', () =>
+                handler.deploy('testInstance/testBU', ['automation'], ['testExisting_automation'])
+            );
             // THEN
             assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
             assert.deepEqual(
