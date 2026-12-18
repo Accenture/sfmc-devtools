@@ -5282,12 +5282,12 @@ describe('type: journey', function () {
             );
         });
 
-        it('Should name the resume in the error if a journey that is not paused shall be resumed', async () => {
+        it('Should skip a journey that is already running on resume and return its key', async () => {
             // WHEN
             /** @type {string[]} */
             const messages = [];
-            const originalError = Util.logger.error;
-            Util.logger.error = /** @type {typeof Util.logger.error} */ (
+            const original = Util.logger.info;
+            Util.logger.info = /** @type {typeof Util.logger.info} */ (
                 /** @type {unknown} */ (
                     (/** @type {string} */ message) => {
                         messages.push(message);
@@ -5298,14 +5298,96 @@ describe('type: journey', function () {
             try {
                 resumed = await Journey.execute(['keyA'], getJourneyCache('Published'));
             } finally {
-                Util.logger.error = originalError;
+                Util.logger.info = original;
+            }
+            // THEN
+            assert.deepEqual(
+                resumed,
+                ['keyA'],
+                'the running journey should be returned as resumed'
+            );
+            assert.deepEqual(requests, [], 'no request should be sent');
+            assert.include(
+                messages,
+                ' - Skipping journey keyA / Journey A: it is already running, nothing to resume.'
+            );
+        });
+
+        it('Should refuse to resume a journey that is neither paused nor running', async () => {
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const original = Util.logger.error;
+            Util.logger.error = /** @type {typeof Util.logger.error} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let resumed;
+            try {
+                resumed = await Journey.execute(['keyA'], getJourneyCache('Draft'));
+            } finally {
+                Util.logger.error = original;
             }
             // THEN
             assert.deepEqual(resumed, [], 'the journey should not be resumed');
             assert.deepEqual(requests, [], 'no request should be sent');
             assert.include(
                 messages,
-                ' - Resuming journey keyA / Journey A failed: Cannot resume a journey in status Published'
+                ' - Resuming journey keyA / Journey A failed: only paused journeys can be resumed (status: Draft).'
+            );
+        });
+
+        it('Should skip a journey that is already paused on pause and return its key', async () => {
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const original = Util.logger.info;
+            Util.logger.info = /** @type {typeof Util.logger.info} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let paused;
+            try {
+                paused = await Journey.pause(['keyA'], getJourneyCache('Paused'));
+            } finally {
+                Util.logger.info = original;
+            }
+            // THEN
+            assert.deepEqual(paused, ['keyA'], 'the paused journey should be returned as paused');
+            assert.deepEqual(requests, [], 'no request should be sent');
+            assert.include(messages, ' - Skipping journey keyA / Journey A: it is already paused.');
+        });
+
+        it('Should refuse to pause a journey that is neither published nor paused', async () => {
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const original = Util.logger.error;
+            Util.logger.error = /** @type {typeof Util.logger.error} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let paused;
+            try {
+                paused = await Journey.pause(['keyA'], getJourneyCache('Draft'));
+            } finally {
+                Util.logger.error = original;
+            }
+            // THEN
+            assert.deepEqual(paused, [], 'the journey should not be paused');
+            assert.deepEqual(requests, [], 'no request should be sent');
+            assert.include(
+                messages,
+                ' - Pausing journey keyA / Journey A failed: only published journeys can be paused (status: Draft).'
             );
         });
 
