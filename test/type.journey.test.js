@@ -7,7 +7,9 @@ import fs from 'fs-extra';
 import { axiosInstance } from '../node_modules/sfmc-sdk/lib/util.js';
 import cache from '../lib/util/cache.js';
 import handler from '../lib/index.js';
+import Deployer from '../lib/Deployer.js';
 import Journey from '../lib/metadataTypes/Journey.js';
+import TriggeredSend from '../lib/metadataTypes/TriggeredSend.js';
 import { Util } from '../lib/util/util.js';
 
 const journeyTestAccess =
@@ -18,8 +20,225 @@ const mobileIdAccess =
     /** @type {{_findMobileMessageIdInCache(id: string): string | undefined, _resolveMobileMessageId(id: string): Promise.<string>}} */ (
         /** @type {unknown} */ (Journey)
     );
+const parseKeyInputAccess =
+    /** @type {{_parseKeyInput(input: string): {key: string, objectId: string, version: string}}} */ (
+        /** @type {unknown} */ (Journey)
+    );
 import * as testUtils from './utils.js';
 chai.use(chaiFiles);
+
+/**
+ * asserts that the warnings of a successful publish/validate status were logged as gray info suggestions
+ *
+ * @param {string[]} infos captured info messages
+ * @param {string[]} warns captured warn messages
+ */
+function assertSuggestionsLoggedAsGrayInfo(infos, warns) {
+    assert.include(
+        infos,
+        ' ' + Util.getGrayMsg('   Suggestions from Salesforce:'),
+        'suggestions header should be logged as gray info'
+    );
+    assert.include(
+        infos,
+        ' ' +
+            Util.getGrayMsg(
+                '     #1: The journey has a long wait (1 days), please consider reducing wait to under 4 minutes.'
+            ),
+        'suggestion text should be logged as gray info'
+    );
+    assert.include(
+        infos,
+        ' ' + Util.getGrayMsg('     Code: 121547'),
+        'suggestion code should be logged as gray info'
+    );
+    assert.isFalse(
+        warns.some(
+            (message) =>
+                message.includes('Warnings:') || message.includes('The journey has a long wait')
+        ),
+        'suggestions should not be logged as warn'
+    );
+}
+
+/**
+ * journey cache with two multi-step journeys whose latest version (5) differs from the versions passed in
+ *
+ * @param {string} status status of the latest version
+ * @returns {import('../types/mcdev.d.js').MetadataTypeMapObj} journey cache
+ */
+function getJourneyCache(status) {
+    return {
+        type: 'journey',
+        metadata: {
+            keyA: {
+                id: 'id-A',
+                key: 'keyA',
+                name: 'Journey A',
+                version: 5,
+                status,
+                definitionType: 'Multistep',
+            },
+            keyB: {
+                id: 'id-B',
+                key: 'keyB',
+                name: 'Journey B',
+                version: 5,
+                status,
+                definitionType: 'Multistep',
+            },
+        },
+    };
+}
+
+/**
+ * @param {string} key journey key
+ * @returns {string} path of the journey in the deploy folder
+ */
+const getDeployPath = (key) => `deploy/testInstance/testBU/journey/${key}.journey-meta.json`;
+const journeyListPath = 'test/resources/9999999/interaction/v1/interactions/get-response.json';
+
+/**
+ * changes the deploy file of the published transactional journey testExisting_temail
+ *
+ * @param {function(ReturnType<JSON['parse']>): void} edit changes the parsed journey
+ * @param {string} [key] key of the deploy file if it was renamed
+ * @returns {Promise.<void>} -
+ */
+async function editTemailDeployFile(edit, key = 'testExisting_temail') {
+    const path = getDeployPath(key);
+    const journey = await fs.readJson(path);
+    edit(journey);
+    await fs.writeJson(path, journey);
+}
+
+/**
+ * gives a journey in the deploy folder another key
+ *
+ * @param {string} oldKey current key
+ * @param {string} newKey new key
+ * @param {string} [newFileName] file name if it differs from the new key
+ * @returns {Promise.<void>} -
+ */
+async function renameJourneyDeployFile(oldKey, newKey, newFileName = newKey) {
+    const journey = await fs.readJson(getDeployPath(oldKey));
+    journey.key = newKey;
+    await fs.writeJson(getDeployPath(newFileName), journey);
+    await fs.remove(getDeployPath(oldKey));
+}
+
+/**
+ * changes testExisting_temail as returned by the journey list (used for the cache)
+ *
+ * @param {function(ReturnType<JSON['parse']>): void} edit changes the parsed journey
+ * @returns {Promise.<void>} -
+ */
+function editTemailOnBu(edit) {
+    return editJourneyOnBu('testExisting_temail', edit);
+}
+
+/**
+ * changes a journey as returned by the journey list (used for the cache)
+ *
+ * @param {string} key journey key
+ * @param {function(ReturnType<JSON['parse']>): void} edit changes the parsed journey
+ * @returns {Promise.<void>} -
+ */
+async function editJourneyOnBu(key, edit) {
+    const list = await fs.readJson(journeyListPath);
+    edit(list.items.find((item) => item.key === key));
+    await fs.writeJson(journeyListPath, list);
+}
+
+/**
+ * changes the transactionalEmail testExisting_temail as returned by the API
+ *
+ * @param {function(ReturnType<JSON['parse']>): void} edit changes the parsed transactionalEmail
+ * @returns {Promise.<void>} -
+ */
+async function editTemailTransactionalEmailOnBu(edit) {
+    const path =
+        'test/resources/9999999/messaging/v1/email/definitions/testExisting_temail/get-response.json';
+    const transactionalEmail = await fs.readJson(path);
+    edit(transactionalEmail);
+    await fs.writeJson(path, transactionalEmail);
+}
+
+/**
+ * returns the calls that change the published transactional journey testExisting_temail or its transactionalEmail
+ *
+ * @returns {{pause: object[], resume: object[], patch: object[], put: object[]}} request bodies per call type
+ */
+function getTemailWriteCalls() {
+    const history = testUtils.getAPIHistory();
+    /**
+     * @param {string} method http method
+     * @param {string} url url without domain
+     * @returns {object[]} parsed request bodies
+     */
+    const find = (method, url) =>
+        (history[method] || [])
+            .filter((item) => item.url === url)
+            .map((item) => JSON.parse(item.data));
+    return {
+        pause: find('post', '/interaction/v1/interactions/transactional/pause'),
+        resume: find('post', '/interaction/v1/interactions/transactional/resume'),
+        patch: find('patch', '/messaging/v1/email/definitions/testExisting_temail'),
+        put: find('put', '/interaction/v1/interactions/key:testExisting_temail'),
+    };
+}
+
+/**
+ * returns all calls that write to journeys or transactionalEmails
+ *
+ * @returns {{method: string, url: string, key: string}[]} calls with the key in the request body
+ */
+function getWriteCalls() {
+    const history = testUtils.getAPIHistory();
+    return ['post', 'put', 'patch', 'delete'].flatMap((method) =>
+        (history[method] || [])
+            .filter(
+                (item) => item.url.startsWith('/interaction/') || item.url.startsWith('/messaging/')
+            )
+            .map((item) => ({
+                method,
+                url: item.url,
+                key: item.data ? JSON.parse(item.data).key : undefined,
+            }))
+    );
+}
+
+/**
+ * deploys a journey that exists under its key on the BU and asserts that --keySuffix is refused
+ *
+ * @param {string} key journey key
+ * @returns {Promise.<void>} -
+ */
+async function assertKeySuffixRefused(key) {
+    const { result: deploy, messages } = await testUtils.runCapturing(['info', 'error'], () =>
+        handler.deploy('testInstance/testBU', ['journey'], [key])
+    );
+    assert.equal(process.exitCode, 1, 'refused key change should set a non-zero exit code');
+    assert.lengthOf(
+        messages.filter((msg) =>
+            msg.includes(
+                `type journey does not support --keySuffix for existing items: ${key} exists on the BU and its key cannot be changed`
+            )
+        ),
+        1,
+        'error should be logged once'
+    );
+    assert.isFalse(
+        messages.some((msg) => msg.includes('Changing journey key')),
+        'key change should not be announced'
+    );
+    assert.deepEqual(
+        Object.keys(deploy['testInstance/testBU']?.journey || {}),
+        [],
+        'journey should not have been deployed'
+    );
+    assert.deepEqual(getWriteCalls(), [], 'nothing should have been changed');
+}
 
 describe('type: journey', function () {
     // file-system heavy suite: keep it green on slow/loaded machines
@@ -31,6 +250,82 @@ describe('type: journey', function () {
 
     afterEach(() => {
         testUtils.mockReset();
+    });
+
+    describe('Parse key input ================', () => {
+        const id = '0175b971-71a3-4d8e-98ac-48121f3fbf4f';
+        const cases = [
+            {
+                label: 'key',
+                input: 'myKey',
+                expected: { key: 'myKey', objectId: undefined, version: undefined },
+            },
+            {
+                label: 'key/version',
+                input: 'myKey/2',
+                expected: { key: 'myKey', objectId: undefined, version: '2' },
+            },
+            {
+                label: 'key/*',
+                input: 'myKey/*',
+                expected: { key: 'myKey', objectId: undefined, version: '*' },
+            },
+            {
+                label: 'id:',
+                input: `id:${id}`,
+                expected: { key: undefined, objectId: id, version: undefined },
+            },
+            {
+                label: 'id:/version',
+                input: `id:${id}/3`,
+                expected: { key: undefined, objectId: id, version: '3' },
+            },
+            {
+                label: '%23',
+                input: `%23${id}`,
+                expected: { key: undefined, objectId: id, version: undefined },
+            },
+            {
+                label: '%23/version',
+                input: `%23${id}/3`,
+                expected: { key: undefined, objectId: id, version: '3' },
+            },
+            {
+                label: 'id:%23',
+                input: `id:%23${id}`,
+                expected: { key: undefined, objectId: id, version: undefined },
+            },
+            {
+                label: 'id:%23/version',
+                input: `id:%23${id}/3`,
+                expected: { key: undefined, objectId: id, version: '3' },
+            },
+            {
+                label: 'key/ (empty version)',
+                input: 'myKey/',
+                expected: { key: 'myKey', objectId: undefined, version: undefined },
+            },
+            {
+                label: 'id:/ (empty version)',
+                input: `id:${id}/`,
+                expected: { key: undefined, objectId: id, version: undefined },
+            },
+            {
+                label: '%23/ (empty version)',
+                input: `%23${id}/`,
+                expected: { key: undefined, objectId: id, version: undefined },
+            },
+            {
+                label: 'id:%23/ (empty version)',
+                input: `id:%23${id}/`,
+                expected: { key: undefined, objectId: id, version: undefined },
+            },
+        ];
+        for (const { label, input, expected } of cases) {
+            it(`Should parse ${label} input`, () => {
+                assert.deepStrictEqual(parseKeyInputAccess._parseKeyInput(input), expected);
+            });
+        }
     });
 
     describe('Retrieve ================', () => {
@@ -193,6 +488,72 @@ describe('type: journey', function () {
                 testUtils.getAPIHistoryLength(),
                 21,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should retrieve a journey with key/ (empty version) exactly like with the plain key', async () => {
+            // WHEN
+            const retrieved = await handler.retrieve(
+                'testInstance/testBU',
+                ['journey'],
+                ['testExisting_journey_Multistep/']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.deepEqual(
+                Object.keys(retrieved['testInstance/testBU'].journey),
+                ['testExisting_journey_Multistep'],
+                'the journey should be returned under its plain key'
+            );
+            const journeyGets = testUtils
+                .getAPIHistory()
+                .get.map((call) => call.url)
+                .filter((url) => url.startsWith('/interaction/v1/interactions/key:'));
+            assert.deepEqual(
+                journeyGets,
+                [
+                    '/interaction/v1/interactions/key:testExisting_journey_Multistep?extras=activities',
+                ],
+                'no versionNumber should be sent for an empty version'
+            );
+            assert.deepEqual(
+                await testUtils.getActualJson('testExisting_journey_Multistep', 'journey'),
+                await testUtils.getExpectedJson('9999999', 'journey', 'get-multistep'),
+                'returned JSON was not equal expected'
+            );
+            return;
+        });
+
+        it('Should retrieve a Multistep journey with key/version and store it under the plain key', async () => {
+            // WHEN
+            const retrieved = await handler.retrieve(
+                'testInstance/testBU',
+                ['journey'],
+                ['testExisting_journey_Multistep/1']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.deepEqual(
+                Object.keys(retrieved['testInstance/testBU'].journey),
+                ['testExisting_journey_Multistep'],
+                'the journey should be returned under its plain key'
+            );
+            const journeyGets = testUtils
+                .getAPIHistory()
+                .get.map((call) => call.url)
+                .filter((url) => url.startsWith('/interaction/v1/interactions/key:'));
+            assert.deepEqual(
+                journeyGets,
+                [
+                    '/interaction/v1/interactions/key:testExisting_journey_Multistep?extras=activities&versionNumber=1',
+                ],
+                'the version should be sent as versionNumber, not as part of the key'
+            );
+            assert.deepEqual(
+                await testUtils.getActualJson('testExisting_journey_Multistep', 'journey'),
+                await testUtils.getExpectedJson('9999999', 'journey', 'get-multistep'),
+                'returned JSON was not equal expected'
             );
             return;
         });
@@ -615,6 +976,63 @@ describe('type: journey', function () {
             return;
         });
 
+        it('Should take the email of a Transactional Email journey from its transactionalEmail', async () => {
+            // GIVEN the email of the transactionalEmail was changed after the journey was published
+            await editTemailTransactionalEmailOnBu((transactionalEmail) => {
+                transactionalEmail.content.customerKey = 'testExisting_asset_templatebasedemail';
+            });
+            // WHEN
+            const { messages } = await testUtils.runCapturing('info', () =>
+                handler.retrieve('testInstance/testBU', ['journey'], ['testExisting_temail'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            const expected = await testUtils.getExpectedJson(
+                '9999999',
+                'journey',
+                'get-transactionalEmail'
+            );
+            Object.assign(expected.activities[0].configurationArguments.triggeredSend, {
+                r__asset_key: 'testExisting_asset_templatebasedemail',
+                r__asset_name_readOnly: ' testExisting_asset_templatebasedemail',
+            });
+            assert.deepEqual(
+                await testUtils.getActualJson('testExisting_temail', 'journey'),
+                expected,
+                'email should have been taken from the transactionalEmail, everything else unchanged'
+            );
+            assert.include(
+                messages,
+                ' - journey testExisting_temail (testExisting_temail): using email testExisting_asset_templatebasedemail of transactionalEmail testExisting_temail instead of testExisting_asset_message stored in the journey',
+                'the changed email should be logged'
+            );
+            return;
+        });
+
+        it('Should keep the email of a Transactional Email journey with a warning if its transactionalEmail has no email', async () => {
+            // GIVEN the transactionalEmail has no content
+            await editTemailTransactionalEmailOnBu((transactionalEmail) => {
+                delete transactionalEmail.content;
+            });
+            // WHEN
+            const { messages } = await testUtils.runCapturing('warn', () =>
+                handler.retrieve('testInstance/testBU', ['journey'], ['testExisting_temail'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            assert.deepEqual(
+                await testUtils.getActualJson('testExisting_temail', 'journey'),
+                await testUtils.getExpectedJson('9999999', 'journey', 'get-transactionalEmail'),
+                'email stored in the journey should have been kept'
+            );
+            assert.include(
+                messages,
+                ' - journey testExisting_temail (testExisting_temail): transactionalEmail testExisting_temail has no email. Keeping the email stored in the journey.',
+                'missing email should be warned about'
+            );
+            return;
+        });
+
         it('Should retrieve a journey with id', async () => {
             // WHEN
             await handler.retrieve(
@@ -696,58 +1114,1034 @@ describe('type: journey', function () {
             return;
         });
 
-        it('Should deploy --publish an already published transactional journey by first pausing it', async () => {
-            await testUtils.copyFile(
-                'interaction/v1/interactions/key_testExisting_temail/put-response-paused.json',
-                'interaction/v1/interactions/key_testExisting_temail/put-response.json'
-            );
+        for (const { title, key, status } of [
+            { title: 'Quicksend Draft', key: 'testExisting_journey_Quicksend' },
+            { title: 'Multistep Draft', key: 'testExisting_journey_Multistep' },
+            {
+                title: 'Multistep Published',
+                key: 'testExisting_journey_Multistep',
+                status: 'Published',
+            },
+            { title: 'Transactional Draft', key: 'testExisting_temail_notPublished' },
+        ]) {
+            it(`Should skip an existing journey (${title}) with an error and send nothing with --keySuffix`, async () => {
+                if (status) {
+                    await editJourneyOnBu(key, (journey) => {
+                        journey.status = status;
+                    });
+                }
+                handler.setOptions({ keySuffix: '_DEV' });
+                await assertKeySuffixRefused(key);
+                return;
+            });
+        }
+
+        it('Should create a new transactional journey with --keySuffix', async () => {
+            handler.setOptions({ keySuffix: '_DEV' });
             // WHEN
-            handler.setOptions({ skipStatusCheck: true, publish: true });
-            const deploy = await handler.deploy(
+            await handler.deploy(
                 'testInstance/testBU',
                 ['journey'],
-                ['testExisting_temail']
+                ['testNew_temail_notPublished']
             );
-
             // THEN
-            assert.equal(process.exitCode, 0, 'deploy --publish should not have thrown an error');
-            // retrieve result
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
             assert.deepEqual(
-                Object.keys(deploy['testInstance/testBU']?.journey),
-                ['testExisting_temail'],
-                'should have published the right journey'
+                getWriteCalls().map(({ method, url, key }) => ({ method, url, key })),
+                [
+                    {
+                        method: 'post',
+                        url: '/interaction/v1/interactions/',
+                        key: 'testNew_temail_notPublished_DEV',
+                    },
+                ],
+                'journey should have been created with the suffix'
             );
+            return;
+        });
 
-            const pauseCallout = testUtils.getRestCallout(
-                'post',
-                '/interaction/v1/interactions/transactional/pause'
-            );
-            const resumeCallout = testUtils.getRestCallout(
-                'post',
-                '/interaction/v1/interactions/transactional/resume'
-            );
+        for (const fileKey of ['testExisting_journey', 'testExisting_journey_Multistep']) {
+            it(`Should update a Draft journey that has the key with --keySuffix on the BU if the key in the file is ${fileKey}`, async () => {
+                if (fileKey !== 'testExisting_journey_Multistep') {
+                    await renameJourneyDeployFile('testExisting_journey_Multistep', fileKey);
+                }
+                handler.setOptions({ keySuffix: '_Multistep' });
+                // WHEN
+                await handler.deploy('testInstance/testBU', ['journey'], [fileKey]);
+                // THEN
+                assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+                assert.deepEqual(
+                    getWriteCalls().map(({ method, url, key }) => ({ method, url, key })),
+                    [
+                        {
+                            method: 'put',
+                            url: '/interaction/v1/interactions/key:testExisting_journey_Multistep',
+                            key: 'testExisting_journey_Multistep',
+                        },
+                    ],
+                    'journey should have been updated'
+                );
+                return;
+            });
+        }
 
-            // confirm callouts
-            assert.deepEqual(
-                pauseCallout,
+        describe('published or paused transactional journey ================', () => {
+            const definitionId = { definitionId: 'dsfdsafdsa-922c-4568-85a5-e5cc77efc3be' };
+
+            it('Should skip an unchanged published transactional journey with an info message if neither --refresh nor --publish is set', async () => {
+                // WHEN
+                const { result: deploy, messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'unchanged journey should not have thrown an error'
+                );
+                assert.deepEqual(
+                    Object.keys(deploy['testInstance/testBU']?.journey || {}),
+                    [],
+                    'journey should not have been deployed'
+                );
+                assert.include(
+                    messages,
+                    ' ☇ skipping journey testExisting_temail: no changes to the journey or its transactionalEmail'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            it('Should only warn about name, description and folder changes of a published transactional journey if neither --refresh nor --publish is set', async () => {
+                // GIVEN only the name was changed
+                await editTemailDeployFile((journey) => {
+                    journey.name = 'new name';
+                });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'skipped name change should not have thrown an error'
+                );
+                assert.include(
+                    messages,
+                    ' ☇ skipping journey testExisting_temail: no changes to its transactionalEmail'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            it('Should skip a published transactional journey with an error if its transactionalEmail changes and neither --refresh nor --publish is set', async () => {
+                // GIVEN the email of the journey was changed
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                        'testExisting_asset_templatebasedemail';
+                });
+                // WHEN
+                const { result: deploy, messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    1,
+                    'skipped journey should set a non-zero exit code'
+                );
+                assert.deepEqual(
+                    Object.keys(deploy['testInstance/testBU']?.journey || {}),
+                    [],
+                    'journey should not have been deployed'
+                );
+                assert.isTrue(
+                    messages.some(
+                        (msg) =>
+                            msg.includes('Not updating Published transactional journey') &&
+                            msg.includes('--refresh or --publish')
+                    ),
+                    'error should name --refresh and --publish'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            it('Should update the transactionalEmail of a published transactional journey with --refresh: pause, PATCH, resume', async () => {
+                // GIVEN the email of the journey was changed
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                        'testExisting_asset_templatebasedemail';
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    {
+                        pause: [definitionId],
+                        resume: [definitionId],
+                        patch: [
+                            {
+                                content: { customerKey: 'testExisting_asset_templatebasedemail' },
+                            },
+                        ],
+                        put: [],
+                    },
+                    'only the transactionalEmail should have been changed, between pause and resume'
+                );
+                const pausedAt = messages.findIndex((msg) =>
+                    msg.includes('paused journey testExisting_temail')
+                );
+                const updatedAt = messages.indexOf(
+                    ' - updated transactionalEmail testExisting_temail of journey testExisting_temail'
+                );
+                const resumedAt = messages.findIndex((msg) =>
+                    msg.includes('resumed journey testExisting_temail')
+                );
+                assert.isTrue(
+                    pausedAt !== -1 && pausedAt < updatedAt && updatedAt < resumedAt,
+                    'transactionalEmail should have been updated between pause and resume'
+                );
+                assert.isTrue(
+                    messages.some((msg) =>
+                        msg.includes(
+                            'content.customerKey "testExisting_asset_message" → "testExisting_asset_templatebasedemail"'
+                        )
+                    ),
+                    'changed field should be logged'
+                );
+                // journey and transactionalEmail were re-retrieved
+                assert.deepEqual(
+                    await testUtils.getActualJson('testExisting_temail', 'journey'),
+                    await testUtils.getExpectedJson('9999999', 'journey', 'get-transactionalEmail'),
+                    'journey should have been re-retrieved'
+                );
+                assert.deepEqual(
+                    await testUtils.getActualJson('testExisting_temail', 'transactionalEmail'),
+                    await testUtils.getExpectedJson('9999999', 'transactionalEmail', 'get'),
+                    'transactionalEmail should have been re-retrieved'
+                );
+                return;
+            });
+
+            it('Should update the transactionalEmail of a paused transactional journey with --publish and leave the journey paused', async () => {
+                // GIVEN the journey is paused and its email was changed
+                await editTemailOnBu((journey) => {
+                    journey.status = 'Paused';
+                });
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                        'testExisting_asset_templatebasedemail';
+                });
+                handler.setOptions({ skipStatusCheck: true, publish: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --publish should not have thrown an error'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    {
+                        pause: [],
+                        resume: [],
+                        patch: [
+                            {
+                                content: { customerKey: 'testExisting_asset_templatebasedemail' },
+                            },
+                        ],
+                        put: [],
+                    },
+                    'only the transactionalEmail should have been changed'
+                );
+                assert.isNull(
+                    testUtils.getRestCallout(
+                        'post',
+                        '/interaction/v1/interactions/transactional/create',
+                        false,
+                        true
+                    ),
+                    'journey should not have been published'
+                );
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail stays paused as it was before this deploy'
+                );
+                return;
+            });
+
+            it('Should send subscriptions as a whole when one of its fields changed', async () => {
+                // GIVEN subscribers are no longer added automatically
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.triggeredSend.autoAddSubscribers = false;
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                await handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail']);
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls().patch,
+                    [
+                        {
+                            subscriptions: {
+                                list: 'All Subscribers - 277',
+                                dataExtension: 'testExisting_dataExtension',
+                                autoAddSubscriber: false,
+                                updateSubscriber: true,
+                            },
+                        },
+                    ],
+                    'unexpected PATCH payload'
+                );
+                return;
+            });
+
+            it('Should remove the data extension from the transactionalEmail with --refresh if the journey no longer has one', async () => {
+                // GIVEN the data extension was removed from the journey
+                await editTemailDeployFile((journey) => {
+                    delete journey.activities[0].metaData.highThroughput.r__dataExtension_key;
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    {
+                        pause: [definitionId],
+                        resume: [definitionId],
+                        patch: [
+                            {
+                                subscriptions: {
+                                    list: 'All Subscribers - 277',
+                                    dataExtension: '',
+                                    autoAddSubscriber: true,
+                                    updateSubscriber: true,
+                                },
+                            },
+                        ],
+                        put: [],
+                    },
+                    'data extension should have been sent as an empty string, which removes it'
+                );
+                assert.isTrue(
+                    messages.some((msg) =>
+                        msg.includes(
+                            'subscriptions.dataExtension "testExisting_dataExtension" → ""'
+                        )
+                    ),
+                    'removal should be logged'
+                );
+                return;
+            });
+
+            it('Should also remove the data extension if the journey has no highThroughput object', async () => {
+                // GIVEN the object that holds the data extension was removed from the journey
+                await editTemailDeployFile((journey) => {
+                    delete journey.activities[0].metaData.highThroughput;
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                await handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail']);
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.equal(
+                    getTemailWriteCalls().patch[0]?.subscriptions?.dataExtension,
+                    '',
+                    'data extension should have been removed'
+                );
+                return;
+            });
+
+            it('Should skip a published transactional journey with an error if its data extension was removed and neither --refresh nor --publish is set', async () => {
+                // GIVEN the data extension was removed from the journey
+                await editTemailDeployFile((journey) => {
+                    delete journey.activities[0].metaData.highThroughput.r__dataExtension_key;
+                });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    1,
+                    'skipped journey should set a non-zero exit code'
+                );
+                assert.isTrue(
+                    messages.some((msg) =>
+                        msg.includes(
+                            'Not updating Published transactional journey: the update changes its live transactionalEmail.'
+                        )
+                    ),
+                    'removal should count as a change of the transactionalEmail'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            for (const refresh of [false, true]) {
+                it(`Should report no changes if neither the journey nor its transactionalEmail has a data extension${refresh ? ' with --refresh' : ''}`, async () => {
+                    // GIVEN no data extension on either side
+                    await editTemailDeployFile((journey) => {
+                        delete journey.activities[0].metaData.highThroughput.r__dataExtension_key;
+                    });
+                    await editTemailTransactionalEmailOnBu((transactionalEmail) => {
+                        delete transactionalEmail.subscriptions.dataExtension;
+                    });
+                    handler.setOptions({ refresh });
+                    // WHEN
+                    const { messages } = await testUtils.runCapturing(['info', 'warn'], () =>
+                        handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                    );
+                    // THEN
+                    assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+                    assert.include(
+                        messages,
+                        refresh
+                            ? ' - journey testExisting_temail: no changes for its transactionalEmail testExisting_temail'
+                            : ' ☇ skipping journey testExisting_temail: no changes to the journey or its transactionalEmail'
+                    );
+                    assert.deepEqual(
+                        getTemailWriteCalls(),
+                        { pause: [], resume: [], patch: [], put: [] },
+                        'nothing should have been changed'
+                    );
+                    return;
+                });
+            }
+
+            it('Should keep the data extension if the journey holds an id that retrieve could not resolve', async () => {
+                // GIVEN retrieve left the id of the data extension in the journey
+                await editTemailDeployFile((journey) => {
+                    delete journey.activities[0].metaData.highThroughput.r__dataExtension_key;
+                    journey.activities[0].metaData.highThroughput.dataExtensionId = 'unknown-id';
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail: no changes for its transactionalEmail testExisting_temail'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            it('Should keep a data extension with a warning that is not found on the BU', async () => {
+                // GIVEN the transactionalEmail uses a data extension that retrieve could not have written into the journey
+                await editTemailDeployFile((journey) => {
+                    delete journey.activities[0].metaData.highThroughput.r__dataExtension_key;
+                });
+                await editTemailTransactionalEmailOnBu((transactionalEmail) => {
+                    transactionalEmail.subscriptions.dataExtension = 'unknownDataExtension';
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('warn', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(process.exitCode, 0, 'warning should not fail the deploy');
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail: data extension unknownDataExtension of its transactionalEmail testExisting_temail was not found on the BU. Keeping it; remove it in Journey Builder instead.'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            it('Should show the reason of SFMC if the journey cannot be resumed after the update', async () => {
+                // GIVEN the email of the journey was changed and SFMC refuses to resume the journey
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                        'testExisting_asset_templatebasedemail';
+                });
+                handler.setOptions({ refresh: true });
+                const errorBody = {
+                    errors: [
+                        {
+                            errorCode: '121501',
+                            developerMessage:
+                                'MCMS_UTM_Validation_email_does_not_pass_validation: Content.customerKey: testExisting_temail contains validation errors.  Unable to activate definition.',
+                            additionalInfo: {},
+                        },
+                    ],
+                };
+                testUtils.mockRESTError(
+                    '/interaction/v1/interactions/transactional/resume',
+                    400,
+                    errorBody,
+                    'post'
+                );
+                // WHEN
+                const { messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.include(
+                    messages,
+                    ' - Resuming journey testExisting_temail / testExisting_temail failed: Request failed with status code 400: MCMS_UTM_Validation_email_does_not_pass_validation: Content.customerKey: testExisting_temail contains validation errors.  Unable to activate definition. (Code 121501)'
+                );
+                assert.include(
+                    messages,
+                    ` - journey testExisting_temail stays paused. Run 'mcdev resume testInstance/testBU -m journey:"testExisting_temail"'.`
+                );
+                return;
+            });
+
+            it('Should not change anything if the transactionalEmail already matches the journey', async () => {
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail: no changes for its transactionalEmail testExisting_temail'
+                );
+                return;
+            });
+
+            it('Should warn and skip changes of name, description and folder', async () => {
+                // GIVEN name and description were changed and the journey is in another folder on the BU
+                await editTemailDeployFile((journey) => {
+                    journey.name = 'new name';
+                    journey.description = 'new description';
+                });
+                await editTemailOnBu((journey) => {
+                    journey.categoryId = 1;
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('warn', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(process.exitCode, 0, 'warnings should not fail the deploy');
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail: name and description of a Published transactional journey cannot be changed. Skipping that change.'
+                );
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail: folder of a Published transactional journey is not changed by deploy. Skipping that change; move it in Journey Builder instead.'
+                );
+                assert.deepEqual(
+                    getTemailWriteCalls(),
+                    { pause: [], resume: [], patch: [], put: [] },
+                    'nothing should have been changed'
+                );
+                return;
+            });
+
+            for (const { title, edit, expected } of [
                 {
-                    definitionId: 'dsfdsafdsa-922c-4568-85a5-e5cc77efc3be',
+                    title: 'the transactionalEmail key',
+                    edit: (journey) => {
+                        journey.activities[0].configurationArguments.r__transactionalEmail_key =
+                            'otherKey';
+                    },
+                    expected:
+                        'Cannot change the transactionalEmail key (event definition key) of a Published transactional journey from testExisting_temail to otherKey.',
                 },
-                'pauseCallout-payload JSON was not equal expected'
+                {
+                    title: 'the channel',
+                    edit: (journey) => {
+                        journey.channel = 'sms';
+                    },
+                    expected:
+                        'Cannot change the channel of a Published transactional journey from email to sms.',
+                },
+            ]) {
+                it(`Should refuse to change ${title} and explain how to recreate the journey`, async () => {
+                    await editTemailDeployFile(edit);
+                    handler.setOptions({ refresh: true });
+                    // WHEN
+                    const { messages } = await testUtils.runCapturing('error', () =>
+                        handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                    );
+                    // THEN
+                    assert.equal(process.exitCode, 1, 'refused change should fail the deploy');
+                    assert.isTrue(
+                        messages.some(
+                            (msg) =>
+                                msg.includes(expected) &&
+                                msg.includes(
+                                    `Run 'mcdev delete testInstance/testBU -m transactionalEmail:"testExisting_temail"' to delete the journey and its transactionalEmail, then 'mcdev deploy testInstance/testBU -m journey:"testExisting_temail" --publish' to create both again.`
+                                )
+                        ),
+                        'refusal should explain how to recreate the journey'
+                    );
+                    assert.deepEqual(
+                        getTemailWriteCalls(),
+                        { pause: [], resume: [], patch: [], put: [] },
+                        'nothing should have been changed'
+                    );
+                    return;
+                });
+            }
+
+            for (const status of ['Published', 'Paused']) {
+                for (const { title, options } of [
+                    {
+                        title: '--changeKeyValue and --refresh',
+                        options: { changeKeyValue: 'updatedKey', refresh: true },
+                    },
+                    {
+                        title: '--changeKeyField and --refresh',
+                        options: { changeKeyField: 'name', refresh: true },
+                    },
+                    {
+                        title: '--changeKeyValue and --publish',
+                        options: {
+                            changeKeyValue: 'updatedKey',
+                            publish: true,
+                            skipStatusCheck: true,
+                        },
+                    },
+                    {
+                        title: '--changeKeyValue only',
+                        options: { changeKeyValue: 'updatedKey' },
+                    },
+                    { title: '--changeKeyField only', options: { changeKeyField: 'name' } },
+                    {
+                        title: '--changeKeyValue set to the current key',
+                        options: { changeKeyValue: 'testExisting_temail', refresh: true },
+                    },
+                    {
+                        title: '--changeKeyField set to a field without value',
+                        options: { changeKeyField: 'doesNotExist', refresh: true },
+                    },
+                ]) {
+                    it(`Should skip a ${status} transactional journey with an error and send nothing with ${title}`, async () => {
+                        // GIVEN the transactionalEmail would be changed by --refresh / --publish
+                        await editTemailOnBu((journey) => {
+                            journey.status = status;
+                        });
+                        if (options.refresh || options.publish) {
+                            await editTemailDeployFile((journey) => {
+                                journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                                    'testExisting_asset_templatebasedemail';
+                            });
+                        }
+                        handler.setOptions(options);
+                        // WHEN
+                        const { result: deploy, messages } = await testUtils.runCapturing(
+                            'error',
+                            () =>
+                                handler.deploy(
+                                    'testInstance/testBU',
+                                    ['journey'],
+                                    ['testExisting_temail']
+                                )
+                        );
+                        // THEN
+                        assert.equal(
+                            process.exitCode,
+                            1,
+                            'refused key change should set a non-zero exit code'
+                        );
+                        assert.deepEqual(
+                            messages.filter((msg) => msg.includes('--changeKeyField')),
+                            [
+                                ' - type journey does not support --changeKeyField and --changeKeyValue. Skipping change.',
+                            ],
+                            'same error as for other existing journeys should be logged once'
+                        );
+                        assert.deepEqual(
+                            Object.keys(deploy['testInstance/testBU']?.journey || {}),
+                            [],
+                            'journey should not have been deployed'
+                        );
+                        assert.deepEqual(
+                            getTemailWriteCalls(),
+                            { pause: [], resume: [], patch: [], put: [] },
+                            'nothing should have been changed'
+                        );
+                        return;
+                    });
+                }
+            }
+
+            for (const status of ['Published', 'Paused']) {
+                it(`Should not update a ${status} transactional journey that has the key with --keySuffix on the BU`, async () => {
+                    // GIVEN the deploy file has the key without suffix and the email was changed
+                    await renameJourneyDeployFile('testExisting_temail', 'testExisting');
+                    await editTemailDeployFile((journey) => {
+                        journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                            'testExisting_asset_templatebasedemail';
+                    }, 'testExisting');
+                    await editTemailOnBu((journey) => {
+                        journey.status = status;
+                    });
+                    handler.setOptions({ keySuffix: '_temail' });
+                    // WHEN
+                    const { result: deploy, messages } = await testUtils.runCapturing('error', () =>
+                        handler.deploy('testInstance/testBU', ['journey'], ['testExisting'])
+                    );
+                    // THEN
+                    assert.equal(
+                        process.exitCode,
+                        1,
+                        'skipped journey should set a non-zero exit code'
+                    );
+                    assert.isTrue(
+                        messages.some((msg) =>
+                            msg.includes(
+                                `Not updating ${status} transactional journey: the update changes its live transactionalEmail. Run deploy with --refresh or --publish to update it.`
+                            )
+                        ),
+                        'same error as for a live journey with the key from the file should be logged'
+                    );
+                    assert.deepEqual(
+                        Object.keys(deploy['testInstance/testBU']?.journey || {}),
+                        [],
+                        'journey should not have been deployed'
+                    );
+                    assert.deepEqual(getWriteCalls(), [], 'nothing should have been changed');
+                    return;
+                });
+
+                for (const option of ['refresh', 'publish']) {
+                    it(`Should only update the transactionalEmail of a ${status} transactional journey that has the key with --keySuffix on the BU with --${option}`, async () => {
+                        // GIVEN the deploy file has the key without suffix and the email was changed
+                        await renameJourneyDeployFile('testExisting_temail', 'testExisting');
+                        await editTemailDeployFile((journey) => {
+                            journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                                'testExisting_asset_templatebasedemail';
+                        }, 'testExisting');
+                        await editTemailOnBu((journey) => {
+                            journey.status = status;
+                        });
+                        // surrounding spaces are ignored
+                        handler.setOptions({
+                            keySuffix: ' _temail ',
+                            [option]: true,
+                            skipStatusCheck: true,
+                        });
+                        // WHEN
+                        await handler.deploy('testInstance/testBU', ['journey'], ['testExisting']);
+                        // THEN
+                        assert.equal(
+                            process.exitCode,
+                            0,
+                            `deploy --keySuffix --${option} should not have thrown an error`
+                        );
+                        assert.deepEqual(
+                            getTemailWriteCalls(),
+                            {
+                                pause: status === 'Published' ? [definitionId] : [],
+                                resume: status === 'Published' ? [definitionId] : [],
+                                patch: [
+                                    {
+                                        content: {
+                                            customerKey: 'testExisting_asset_templatebasedemail',
+                                        },
+                                    },
+                                ],
+                                put: [],
+                            },
+                            'only the transactionalEmail should have been changed'
+                        );
+                        assert.equal(
+                            getWriteCalls().length,
+                            status === 'Published' ? 3 : 1,
+                            'no other write request expected'
+                        );
+                        assert.deepEqual(
+                            await testUtils.getActualJson('testExisting_temail', 'journey'),
+                            await testUtils.getExpectedJson(
+                                '9999999',
+                                'journey',
+                                'get-transactionalEmail'
+                            ),
+                            'journey should have been re-retrieved under its key on the BU'
+                        );
+                        return;
+                    });
+                }
+
+                for (const { title, options } of [
+                    { title: '--keySuffix and --refresh', options: { refresh: true } },
+                    {
+                        title: '--keySuffix and --publish',
+                        options: { publish: true, skipStatusCheck: true },
+                    },
+                    { title: '--keySuffix only', options: {} },
+                ]) {
+                    it(`Should skip a ${status} transactional journey that has the key from the file with an error and send nothing with ${title}`, async () => {
+                        // GIVEN the transactionalEmail would be changed by --refresh / --publish
+                        await editTemailOnBu((journey) => {
+                            journey.status = status;
+                        });
+                        await editTemailDeployFile((journey) => {
+                            journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                                'testExisting_asset_templatebasedemail';
+                        });
+                        handler.setOptions({ keySuffix: '_DEV', ...options });
+                        // WHEN / THEN
+                        await assertKeySuffixRefused('testExisting_temail');
+                        return;
+                    });
+                }
+            }
+
+            it('Should name the key on the BU for deletion and the key from the file for deployment when a change is refused with --keySuffix', async () => {
+                await renameJourneyDeployFile('testExisting_temail', 'testExisting');
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.r__transactionalEmail_key =
+                        'otherKey';
+                }, 'testExisting');
+                handler.setOptions({ keySuffix: '_temail', refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting'])
+                );
+                // THEN
+                assert.equal(process.exitCode, 1, 'refused change should fail the deploy');
+                assert.isTrue(
+                    messages.some((msg) =>
+                        msg.includes(
+                            `Run 'mcdev delete testInstance/testBU -m transactionalEmail:"testExisting_temail"' to delete the journey and its transactionalEmail, then 'mcdev deploy testInstance/testBU -m journey:"testExisting" --keySuffix "_temail" --publish' to create both again.`
+                        )
+                    ),
+                    'refusal should explain how to recreate the journey'
+                );
+                assert.deepEqual(getWriteCalls(), [], 'nothing should have been changed');
+                return;
+            });
+
+            it('Should refuse --changeKeyValue together with --keySuffix if the journey has the key with the suffix on the BU', async () => {
+                await renameJourneyDeployFile('testExisting_temail', 'testExisting');
+                handler.setOptions({
+                    keySuffix: '_temail',
+                    changeKeyValue: 'updatedKey',
+                    refresh: true,
+                });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting'])
+                );
+                // THEN
+                assert.equal(process.exitCode, 1, 'refused key change should fail the deploy');
+                assert.include(
+                    messages,
+                    ' - type journey does not support --changeKeyField and --changeKeyValue. Skipping change.'
+                );
+                assert.deepEqual(getWriteCalls(), [], 'nothing should have been changed');
+                return;
+            });
+
+            it('Should find a published transactional journey with a percent sign in its key', async () => {
+                // GIVEN no transactionalEmail is linked to that key, which is reported once the journey was found
+                await renameJourneyDeployFile('testExisting_temail', '50% off', '50%25 off');
+                await editTemailOnBu((journey) => {
+                    journey.key = '50% off';
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['50% off'])
+                );
+                // THEN
+                assert.isTrue(
+                    messages.some((msg) =>
+                        msg.includes(
+                            `no transactionalEmail linked to it was found on the BU. Run 'mcdev delete testInstance/testBU -m journey:"50% off"', then 'mcdev deploy testInstance/testBU -m journey:"50% off" --publish' to create it again.`
+                        )
+                    ),
+                    'journey should have been found on the BU'
+                );
+                assert.deepEqual(getWriteCalls(), [], 'nothing should have been changed');
+                return;
+            });
+
+            it('Should treat a published transactional journey as usual if its key already ends with --keySuffix', async () => {
+                handler.setOptions({ keySuffix: '_temail', refresh: true });
+                // WHEN
+                const { messages } = await testUtils.runCapturing('info', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                );
+                // THEN
+                assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+                assert.include(
+                    messages,
+                    ' - journey testExisting_temail: no changes for its transactionalEmail testExisting_temail'
+                );
+                assert.deepEqual(getWriteCalls(), [], 'nothing should have been changed');
+                return;
+            });
+
+            it('Should update a multi-step journey as usual and the transactionalEmail of a published transactional journey with --refresh', async () => {
+                await editTemailDeployFile((journey) => {
+                    journey.activities[0].configurationArguments.triggeredSend.r__asset_key =
+                        'testExisting_asset_templatebasedemail';
+                });
+                handler.setOptions({ refresh: true });
+                // WHEN
+                const deploy = await handler.deploy(
+                    'testInstance/testBU',
+                    ['journey'],
+                    ['testExisting_journey_Multistep', 'testExisting_temail']
+                );
+                // THEN
+                assert.equal(
+                    process.exitCode,
+                    0,
+                    'deploy --refresh should not have thrown an error'
+                );
+                assert.deepEqual(
+                    Object.keys(deploy['testInstance/testBU']?.journey),
+                    ['testExisting_journey_Multistep'],
+                    'only the multi-step journey should have been upserted'
+                );
+                assert.isNull(
+                    testUtils.getRestCallout(
+                        'post',
+                        '/interaction/v1/interactions/publishAsync/%',
+                        false,
+                        true
+                    ),
+                    'multi-step journey should not have been published'
+                );
+                const calls = getTemailWriteCalls();
+                assert.equal(calls.patch.length, 1, 'transactionalEmail should have been updated');
+                assert.deepEqual(calls.put, [], 'transactional journey should not have been PUT');
+                return;
+            });
+        });
+
+        it('Should not pause or update a published transactional journey with --publish when an item it depends on failed in the same deploy', async () => {
+            handler.setOptions({ skipStatusCheck: true, publish: true });
+            // let the deploy run report a failed dependency for this journey
+            const originalGetFailedDependencies = Deployer.getFailedDependencies;
+            Deployer.getFailedDependencies = (type, key) =>
+                type === 'journey' && key === 'testExisting_temail'
+                    ? ['dataExtension:"testExisting_dataExtension"']
+                    : [];
+            let deploy;
+            let messages;
+            try {
+                // WHEN
+                ({ result: deploy, messages } = await testUtils.runCapturing('error', () =>
+                    handler.deploy('testInstance/testBU', ['journey'], ['testExisting_temail'])
+                ));
+            } finally {
+                Deployer.getFailedDependencies = originalGetFailedDependencies;
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'skipped update should set a non-zero exit code');
+            assert.deepEqual(
+                Object.keys(deploy['testInstance/testBU']?.journey || {}),
+                [],
+                'journey should not have been updated'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'post',
+                    '/interaction/v1/interactions/transactional/pause',
+                    false,
+                    true
+                ),
+                'journey should not have been paused'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'put',
+                    '/interaction/v1/interactions/key:testExisting_temail',
+                    false,
+                    true
+                ),
+                'journey should not have been updated'
             );
             assert.deepEqual(
-                resumeCallout,
-                {
-                    definitionId: 'dsfdsafdsa-922c-4568-85a5-e5cc77efc3be',
-                },
-                'resumeCallout-payload JSON was not equal expected'
+                getTemailWriteCalls().patch,
+                [],
+                'transactionalEmail should not have been updated'
             );
-
-            assert.equal(
-                testUtils.getAPIHistoryLength(),
-                64,
-                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            assert.isTrue(
+                messages.some((msg) =>
+                    msg.includes(
+                        'items it depends on failed in this deploy: dataExtension:"testExisting_dataExtension"'
+                    )
+                ),
+                'skipped update should be logged with the failed dependency'
             );
+            assert.isNull(Deployer.deployRun, 'deploy run state should be cleared after deploy');
             return;
         });
 
@@ -900,6 +2294,80 @@ describe('type: journey', function () {
                 testUtils.getAPIHistoryLength(),
                 54,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should not publish a journey whose dependency failed in the same deploy but publish the others', async () => {
+            handler.setOptions({ skipStatusCheck: true, publish: true });
+            // let the update of the triggeredSend used by the multi-step journey fail
+            const originalUpdate = TriggeredSend.update;
+            TriggeredSend.update = async (metadata) => {
+                Util.logger.error(
+                    ` ☇ error updating triggeredSend '${metadata.CustomerKey}': simulated failure`
+                );
+                return null;
+            };
+            let deploy;
+            let messages;
+            try {
+                // WHEN
+                ({ result: deploy, messages } = await testUtils.runCapturing(
+                    ['error', 'warn'],
+                    () =>
+                        handler.deploy('testInstance/testBU', {
+                            triggeredSend: ['testExisting_triggeredSend'],
+                            journey: [
+                                'testExisting_journey_Multistep',
+                                'testExisting_temail_notPublished',
+                            ],
+                        })
+                ));
+            } finally {
+                TriggeredSend.update = originalUpdate;
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'skipped publish should set a non-zero exit code');
+            assert.deepEqual(
+                Object.keys(deploy['testInstance/testBU']?.journey).toSorted(),
+                ['testExisting_journey_Multistep', 'testExisting_temail_notPublished'],
+                'both journeys should still have been deployed'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'post',
+                    '/interaction/v1/interactions/publishAsync/%',
+                    false,
+                    true
+                ),
+                'multi-step journey with failed dependency should not have been published'
+            );
+            assert.isNotNull(
+                testUtils.getRestCallout(
+                    'post',
+                    '/interaction/v1/interactions/transactional/create',
+                    false,
+                    true
+                ),
+                'transactional journey without failed dependencies should have been published'
+            );
+            assert.isTrue(
+                messages.some(
+                    (msg) =>
+                        msg.includes(
+                            'skipping publish of journey testExisting_journey_Multistep'
+                        ) && msg.includes('triggeredSend:"testExisting_triggeredSend"')
+                ),
+                'skipped journey should be logged with the failed dependency'
+            );
+            assert.include(
+                messages,
+                'mcdev publish testInstance/testBU -m "journey:testExisting_journey_Multistep"',
+                'publish command for the skipped journey should be logged'
+            );
+            assert.include(
+                messages,
+                'Fix the failed items and deploy them, then run the following to publish 1 skipped journey:'
             );
             return;
         });
@@ -2065,6 +3533,92 @@ describe('type: journey', function () {
             }
         });
 
+        it('Should know the email dedupe and push configurationArguments fields when templating', async () => {
+            await handler.retrieve(
+                'testInstance/testBU',
+                ['journey'],
+                ['testExisting_journey_Push']
+            );
+            const journeyPath =
+                'retrieve/testInstance/testBU/journey/testExisting_journey_Push.journey-meta.json';
+            const journey = await fs.readJson(journeyPath);
+            const pushArguments = journey.activities.find(
+                (activity) => activity.type === 'PUSHNOTIFICATIONACTIVITY'
+            ).configurationArguments;
+            // the definition is per path, so the email dedupe fields can be checked on the same activity
+            pushArguments.dedupeEnabled = true;
+            pushArguments.dedupeWindowMinutes = 60;
+            pushArguments.keys = String.raw`[{"key":"k1","value":"%%=AttributeValue(\"k1\")=%%"}]`;
+            await fs.writeJson(journeyPath, journey);
+            const fields = [
+                'dedupeEnabled',
+                'dedupeWindowMinutes',
+                'name',
+                'mobilePushReportingName',
+                'campaignId',
+                'templateType',
+                'startDate',
+                'endDate',
+                'scheduledTimezone',
+                'scheduledTzOffset',
+                'sendWindowStartTime',
+                'sendWindowEndTime',
+                'sendWindowTimeZone',
+                'sendAudienceMode',
+                'iosBadge',
+                'sound',
+                'keys',
+                'interactiveNotification',
+                'isPushCopyToInbox',
+                'pushCopyToInboxScheduledTimezone',
+                'pushCopyToInboxScheduledTzOffset',
+                'jbWaitUntilEventKey',
+                'followedByWaitUntil',
+                'engagementCriteria',
+            ];
+            assert.containsAllKeys(pushArguments, fields);
+
+            const unknownFields = [];
+            const originalVerbose = Util.logger.verbose;
+            /**
+             * Captures the "not in metadata info" messages while preserving logger behavior.
+             *
+             * @param {unknown} message logger message
+             * @returns {import('winston').Logger} logger instance
+             */
+            Util.logger.verbose = function (message) {
+                if (typeof message === 'string' && message.includes('not in metadata info')) {
+                    unknownFields.push(message);
+                }
+                return originalVerbose.call(Util.logger, message);
+            };
+            try {
+                await handler.buildTemplate(
+                    'testInstance/testBU',
+                    'journey',
+                    ['testExisting_journey_Push'],
+                    ['testSourceMarket']
+                );
+            } finally {
+                Util.logger.verbose = originalVerbose;
+            }
+            assert.equal(process.exitCode, 0, 'buildTemplate should not have thrown an error');
+            const reported = fields.filter((field) =>
+                unknownFields.some((message) =>
+                    message.includes(`activities[].configurationArguments.${field} `)
+                )
+            );
+            assert.deepEqual(reported, [], 'fields should be in the journey definition');
+
+            const templated = /** @type {ReturnType<JSON['parse']>} */ (
+                await testUtils.getActualTemplateJson('testExisting_journey_Push', 'journey')
+            ).activities.find(
+                (activity) => activity.type === 'PUSHNOTIFICATIONACTIVITY'
+            ).configurationArguments;
+            assert.equal(templated.keys, pushArguments.keys, 'keys should be kept as is');
+            assert.containsAllKeys(templated, fields);
+        });
+
         it('Should only follow mobile references of activities without an asset with --dependencies', () => {
             const journey = {
                 activities: [
@@ -2269,6 +3823,83 @@ describe('type: journey', function () {
 
             assert.equal(isDeleted, true, 'should have deleted the item');
             return;
+        });
+
+        it('Should confirm that the transactionalEmail was deleted together with its transactional journey and skip deleting it again', async () => {
+            // GIVEN SFMC deleted the transactionalEmail together with the published journey
+            testUtils.mockRESTError(
+                '/messaging/v1/email/definitions/testExisting_temail',
+                404,
+                {
+                    message: 'Unable to find Definition',
+                    errorcode: 30003,
+                },
+                'get'
+            );
+            // WHEN
+            const { result, messages } = await testUtils.deleteCapturing(
+                ['info', 'warn', 'error'],
+                {
+                    journey: ['testExisting_temail'],
+                    transactionalEmail: ['testExisting_temail'],
+                }
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'delete should not have thrown an error');
+            assert.equal(result, true, 'should have deleted the item');
+            assert.include(messages, ' - deleted journey: testExisting_temail');
+            assert.include(
+                messages,
+                ' - deleted transactionalEmail testExisting_temail together with journey testExisting_temail'
+            );
+            assert.include(
+                messages,
+                ' - skipping deletion of transactionalEmail testExisting_temail: already deleted together with journey testExisting_temail'
+            );
+            assert.isFalse(
+                messages.some((msg) => msg.includes('SFMC auto-deletes')),
+                'unchecked cascade message should not be logged'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'delete',
+                    '/messaging/v1/email/definitions/testExisting_temail',
+                    false,
+                    true
+                ),
+                'transactionalEmail should not have been deleted a second time'
+            );
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                3,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+        });
+
+        it('Should delete the transactionalEmail that SFMC kept after deleting its transactional journey', async () => {
+            // GIVEN the transactionalEmail still exists after the journey delete (journey had been turned into a draft)
+            // WHEN
+            const { result, messages } = await testUtils.deleteCapturing(
+                ['info', 'warn', 'error'],
+                'journey',
+                'testExisting_temail'
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'delete should not have thrown an error');
+            assert.equal(result, true, 'should have deleted the item');
+            assert.include(
+                messages,
+                ' - transactionalEmail testExisting_temail was not deleted together with journey testExisting_temail and would block reusing its key. Deleting it as well.'
+            );
+            assert.include(messages, ' - deleted transactionalEmail: testExisting_temail');
+            assert.isTrue(
+                testUtils
+                    .getAPIHistory()
+                    .delete.some(
+                        (call) => call.url === '/messaging/v1/email/definitions/testExisting_temail'
+                    ),
+                'orphaned transactionalEmail should have been deleted'
+            );
         });
     });
 
@@ -2544,18 +4175,26 @@ describe('type: journey', function () {
         it('Should publish a journey by id w/ version', async () => {
             handler.setOptions({ skipStatusCheck: true });
             // WHEN
-            const publish = await handler.publish(
-                'testInstance/testBU',
-                ['journey'],
-                ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+            const { result: publish, messages: warns } = await testUtils.runCapturing('warn', () =>
+                handler.publish(
+                    'testInstance/testBU',
+                    ['journey'],
+                    ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+                )
             );
             // THEN
             assert.equal(process.exitCode, 0, 'publish should not have thrown an error');
-            // retrieve result
+            // the skipStatusCheck warning names the resolved journey instead of the lookup id
+            assert.include(
+                warns,
+                ' - Skipping status check for publishing journey testExisting_journey_Multistep (testExisting_journey_Multistep/1) due to --skipStatusCheck flag',
+                'skipStatusCheck warning should show name, key and version of the journey'
+            );
+            // retrieve result: the journey key, not the id/version input
             assert.deepEqual(
                 publish['testInstance/testBU']?.journey,
-                ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1'],
-                'should have published the right journey'
+                ['testExisting_journey_Multistep'],
+                'should have returned the journey key of the published journey'
             );
 
             // get callouts
@@ -2586,6 +4225,128 @@ describe('type: journey', function () {
             return;
         });
 
+        it('Should publish a journey by key w/ version and return the journey key', async () => {
+            handler.setOptions({ skipStatusCheck: true });
+            // WHEN
+            const publish = await handler.publish(
+                'testInstance/testBU',
+                ['journey'],
+                ['testExisting_journey_Multistep/1']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'publish should not have thrown an error');
+            // retrieve result: the journey key, not the key/version input
+            assert.deepEqual(
+                publish['testInstance/testBU']?.journey,
+                ['testExisting_journey_Multistep'],
+                'should have returned the journey key of the published journey'
+            );
+            // the requested version is published, not the latest one (3)
+            const publishUrls = testUtils
+                .getWriteRequests()
+                .map((call) => call.url)
+                .filter((url) => url.startsWith('/interaction/v1/interactions/publishAsync/'));
+            assert.deepEqual(
+                publishUrls,
+                [
+                    '/interaction/v1/interactions/publishAsync/0175b971-71a3-4d8e-98ac-48121f3fbf4f?versionNumber=1',
+                ],
+                'should have published version 1 of the journey'
+            );
+            // confirm event was downloaded by the re-retrieve
+            assert.deepEqual(
+                await testUtils.getActualJson(
+                    'DEAudience-2e3c73b6-48cc-2ec0-5522-48636e1a236e',
+                    'event'
+                ),
+                await testUtils.getExpectedJson('9999999', 'event', 'get-published'),
+                'returned JSON was not equal expected'
+            );
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                33,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should not publish a multi-step journey by id w/ version that is already published and name it by key and name', async () => {
+            testUtils.mockRESTError(
+                '/interaction/v1/interactions/publishAsync/',
+                400,
+                { message: 'Cannot publish interaction in Published status.' },
+                'post'
+            );
+            handler.setOptions({ skipStatusCheck: true });
+            // WHEN
+            const { result: publish, messages: infos } = await testUtils.runCapturing('info', () =>
+                handler.publish(
+                    'testInstance/testBU',
+                    ['journey'],
+                    ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+                )
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'publish should not have thrown an error');
+            assert.deepEqual(
+                publish['testInstance/testBU']?.journey,
+                [],
+                'should not have published any journey'
+            );
+            // the message names the resolved journey instead of repeating the lookup id and version
+            const publishedMessage = infos.find((message) =>
+                message.includes('is already published.')
+            );
+            assert.equal(
+                publishedMessage,
+                ' - journey testExisting_journey_Multistep (testExisting_journey_Multistep/1) is already published.',
+                'already-published message should show name, key and version of the journey'
+            );
+            assert.notInclude(
+                publishedMessage,
+                '0175b971-71a3-4d8e-98ac-48121f3fbf4f',
+                'already-published message should not show the journey id'
+            );
+            assert.notInclude(publishedMessage, '/1/1', 'version should not be doubled');
+            return;
+        });
+
+        it('Should name a multi-step journey by key and name if publishing it by id w/ version fails', async () => {
+            testUtils.mockRESTError(
+                '/interaction/v1/interactions/publishAsync/',
+                400,
+                { message: 'Some unexpected error' },
+                'post'
+            );
+            handler.setOptions({ skipStatusCheck: true });
+            // WHEN
+            const { result: publish, messages: errors } = await testUtils.runCapturing(
+                'error',
+                () =>
+                    handler.publish(
+                        'testInstance/testBU',
+                        ['journey'],
+                        ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+                    )
+            );
+            // THEN
+            assert.deepEqual(
+                publish['testInstance/testBU']?.journey,
+                [],
+                'should not have published any journey'
+            );
+            assert.include(
+                errors,
+                'Failed to publish journey testExisting_journey_Multistep (testExisting_journey_Multistep): Some unexpected error',
+                'failure message should show name and key of the journey'
+            );
+            assert.isFalse(
+                errors.some((message) => message.includes('0175b971-71a3-4d8e-98ac-48121f3fbf4f')),
+                'failure message should not show the journey id'
+            );
+            return;
+        });
+
         it('Should publish a journey by id but w/o version (auto-picks latest version)', async () => {
             handler.setOptions({ skipStatusCheck: true });
             // WHEN
@@ -2596,11 +4357,11 @@ describe('type: journey', function () {
             );
             // THEN
             assert.equal(process.exitCode, 0, 'publish should not have thrown an error');
-            // retrieve result
+            // retrieve result: the journey key, not the id input
             assert.deepEqual(
                 publish['testInstance/testBU']?.journey,
-                ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f'],
-                'should have published the right journey'
+                ['testExisting_journey_Multistep'],
+                'should have returned the journey key of the published journey'
             );
 
             // get callouts
@@ -2631,13 +4392,35 @@ describe('type: journey', function () {
 
             handler.setOptions({ skipStatusCheck: false, _runningTest: true });
             // WHEN
-            const publish = await handler.publish(
-                'testInstance/testBU',
-                ['journey'],
-                ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+            /** @type {string[]} */
+            let infos = [];
+            const { result: publish, messages: warns } = await testUtils.runCapturing(
+                'warn',
+                async () => {
+                    const captured = await testUtils.runCapturing('info', () =>
+                        handler.publish(
+                            'testInstance/testBU',
+                            ['journey'],
+                            ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+                        )
+                    );
+                    infos = captured.messages;
+                    return captured.result;
+                }
             );
             // THEN
             assert.equal(process.exitCode, 1, 'publish should have thrown an error');
+            // a failed publish keeps showing the API's warnings as warnings
+            assert.include(warns, '    Warnings:', 'warnings header should be logged as warn');
+            assert.include(
+                warns,
+                '      #1: Last modified date for email activity is more then 6 months ago. Please review the content or use path optimizer to test it.',
+                'warning text should be logged as warn without gray'
+            );
+            assert.isFalse(
+                infos.some((message) => message.includes('Suggestions from Salesforce')),
+                'failed publish should not show suggestions'
+            );
             // retrieve result
             assert.equal(
                 publish['testInstance/testBU']?.journey.length,
@@ -2673,13 +4456,25 @@ describe('type: journey', function () {
 
             handler.setOptions({ skipStatusCheck: false, _runningTest: true });
             // WHEN
-            const publish = await handler.publish(
-                'testInstance/testBU',
-                ['journey'],
-                ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+            /** @type {string[]} */
+            let infos = [];
+            const { result: publish, messages: warns } = await testUtils.runCapturing(
+                'warn',
+                async () => {
+                    const captured = await testUtils.runCapturing('info', () =>
+                        handler.publish(
+                            'testInstance/testBU',
+                            ['journey'],
+                            ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+                        )
+                    );
+                    infos = captured.messages;
+                    return captured.result;
+                }
             );
             // THEN
             assert.equal(process.exitCode, 0, 'publish should not have thrown an error');
+            assertSuggestionsLoggedAsGrayInfo(infos, warns);
             // retrieve result
             assert.deepEqual(
                 publish['testInstance/testBU']?.journey,
@@ -2794,6 +4589,53 @@ describe('type: journey', function () {
             return;
         });
 
+        it('Should not validate a transactional journey by id w/ version and name it by key and name', async () => {
+            handler.setOptions({ skipStatusCheck: true });
+            const infos = [];
+            const originalInfo = Util.logger.info;
+            Util.logger.info = (message) => {
+                infos.push(String(message));
+                return originalInfo.call(Util.logger, message);
+            };
+            // WHEN
+            let validate;
+            try {
+                validate = await handler.validate(
+                    'testInstance/testBU',
+                    ['journey'],
+                    ['id:d4a900fe-3a8f-4cc5-9a49-81286e3e2cd2/1']
+                );
+            } finally {
+                Util.logger.info = originalInfo;
+            }
+            // THEN
+            assert.equal(process.exitCode, 0, 'validate should not have thrown an error');
+            assert.deepEqual(
+                validate['testInstance/testBU']?.journey,
+                [],
+                'should not have validated any journey'
+            );
+            // the skip message names the resolved journey instead of repeating the lookup id
+            const skipMessage = infos.find((message) => message.includes('☇ skipping journey'));
+            assert.include(
+                skipMessage,
+                'skipping journey testExisting_temail_notPublished (testExisting_temail_notPublished): type Transactional not supported yet by validate method',
+                'skip message should show name and key of the journey'
+            );
+            assert.notInclude(
+                skipMessage,
+                'd4a900fe-3a8f-4cc5-9a49-81286e3e2cd2',
+                'skip message should not show the journey id'
+            );
+
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                1,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
         it('Should validate a multi-step journey but not the transactional journey by key', async () => {
             await testUtils.copyFile(
                 'interaction/v1/interactions/validateStatus/45f06c0a-3ed2-48b2-a6a8-b5119253f01c/get-response-success.json',
@@ -2813,6 +4655,59 @@ describe('type: journey', function () {
                 validate['testInstance/testBU']?.journey,
                 ['testExisting_journey_Multistep'],
                 'should not have validated any journey'
+            );
+            // without a version the latest version (3) is validated
+            const validateUrls = testUtils
+                .getWriteRequests()
+                .map((call) => call.url)
+                .filter((url) => url.startsWith('/interaction/v1/interactions/validateAsync/'));
+            assert.deepEqual(
+                validateUrls,
+                [
+                    '/interaction/v1/interactions/validateAsync/0175b971-71a3-4d8e-98ac-48121f3fbf4f?versionNumber=3',
+                ],
+                'should have validated the latest version of the journey'
+            );
+
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                3,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should validate a journey by key w/ version and return the journey key', async () => {
+            await testUtils.copyFile(
+                'interaction/v1/interactions/validateStatus/45f06c0a-3ed2-48b2-a6a8-b5119253f01c/get-response-success.json',
+                'interaction/v1/interactions/validateStatus/45f06c0a-3ed2-48b2-a6a8-b5119253f01c/get-response.json'
+            );
+            handler.setOptions({ skipStatusCheck: true });
+            // WHEN
+            const validate = await handler.validate(
+                'testInstance/testBU',
+                ['journey'],
+                ['testExisting_journey_Multistep/1']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'validate should not have thrown an error');
+            // retrieve result: the journey key, not the key/version input
+            assert.deepEqual(
+                validate['testInstance/testBU']?.journey,
+                ['testExisting_journey_Multistep'],
+                'should have returned the journey key of the validated journey'
+            );
+            // the requested version is validated, not the latest one (3)
+            const validateUrls = testUtils
+                .getWriteRequests()
+                .map((call) => call.url)
+                .filter((url) => url.startsWith('/interaction/v1/interactions/validateAsync/'));
+            assert.deepEqual(
+                validateUrls,
+                [
+                    '/interaction/v1/interactions/validateAsync/0175b971-71a3-4d8e-98ac-48121f3fbf4f?versionNumber=1',
+                ],
+                'should have validated version 1 of the journey'
             );
 
             assert.equal(
@@ -2853,6 +4748,48 @@ describe('type: journey', function () {
                 validateCallout,
                 await testUtils.getExpectedJson('9999999', 'journey', 'validate-callout'),
                 'validate-payload JSON was not equal expected'
+            );
+
+            assert.equal(
+                testUtils.getAPIHistoryLength(),
+                3,
+                'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should validate a journey by id w/ version with successful status check but with warnings', async () => {
+            await testUtils.copyFile(
+                'interaction/v1/interactions/validateStatus/45f06c0a-3ed2-48b2-a6a8-b5119253f01c/get-response-successWarnings.json',
+                'interaction/v1/interactions/validateStatus/45f06c0a-3ed2-48b2-a6a8-b5119253f01c/get-response.json'
+            );
+
+            handler.setOptions({ _runningTest: true });
+            // WHEN
+            /** @type {string[]} */
+            let infos = [];
+            const { result: validate, messages: warns } = await testUtils.runCapturing(
+                'warn',
+                async () => {
+                    const captured = await testUtils.runCapturing('info', () =>
+                        handler.validate(
+                            'testInstance/testBU',
+                            ['journey'],
+                            ['id:0175b971-71a3-4d8e-98ac-48121f3fbf4f/1']
+                        )
+                    );
+                    infos = captured.messages;
+                    return captured.result;
+                }
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'validate should not have thrown an error');
+            assertSuggestionsLoggedAsGrayInfo(infos, warns);
+            // retrieve result
+            assert.deepEqual(
+                validate['testInstance/testBU']?.journey,
+                ['testExisting_journey_Multistep'],
+                'should have validated the journey'
             );
 
             assert.equal(
@@ -3103,6 +5040,454 @@ describe('type: journey', function () {
             );
 
             return;
+        });
+    });
+
+    describe('Several keys with different versions in one call ================', () => {
+        /** @type {{client: typeof Journey.client, retrieveForCache: typeof Journey.retrieveForCache, info: typeof Util.logger.info}} */
+        let original;
+        /** @type {string[]} */
+        let infos;
+        /** @type {string[]} */
+        let requests;
+
+        /**
+         * the request of keyA resolves after the one of keyB, so keyB's callback runs while keyA is still waiting
+         *
+         * @param {string} uri requested uri
+         * @returns {Promise.<object>} empty API response or one audit log entry
+         */
+        const delayedResponse = async (uri) => {
+            requests.push(uri);
+            await new Promise((resolve) => setTimeout(resolve, uri.includes('id-A') ? 50 : 0));
+            const versionNumber = uri.split('versionNumber=', 2)[1];
+            return {
+                items: [
+                    {
+                        action: 'Publish',
+                        versionNumber,
+                        timeStamp: '2026-12-08T10:00:00.000',
+                        user: { name: 'tester' },
+                        key: uri.includes('id-A') ? 'keyA' : 'keyB',
+                        name: uri.includes('id-A') ? 'Journey A' : 'Journey B',
+                    },
+                ],
+            };
+        };
+
+        beforeEach(() => {
+            original = {
+                client: Journey.client,
+                retrieveForCache: Journey.retrieveForCache,
+                info: Util.logger.info,
+            };
+            infos = [];
+            requests = [];
+            Journey.client = /** @type {typeof Journey.client} */ (
+                /** @type {unknown} */ ({
+                    rest: { post: delayedResponse, getBulk: delayedResponse },
+                })
+            );
+            Util.logger.info = /** @type {typeof Util.logger.info} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        infos.push(message);
+                    }
+                )
+            );
+        });
+
+        afterEach(() => {
+            Journey.client = original.client;
+            Journey.retrieveForCache = original.retrieveForCache;
+            Util.logger.info = original.info;
+        });
+
+        it('Should pause each journey with its own version', async () => {
+            const paused = await Journey.pause(['keyA/1', 'keyB/3'], getJourneyCache('Published'));
+
+            assert.sameMembers(paused, ['keyA', 'keyB'], 'both journeys should be paused');
+            assert.sameMembers(requests, [
+                '/interaction/v1/interactions/pause/id-A?versionNumber=1',
+                '/interaction/v1/interactions/pause/id-B?versionNumber=3',
+            ]);
+            assert.include(infos, ' - 🛑 paused journey keyA/1 / Journey A');
+            assert.include(infos, ' - 🛑 paused journey keyB/3 / Journey B');
+        });
+
+        it('Should resume each journey with its own version', async () => {
+            const resumed = await Journey.execute(['keyA/1', 'keyB/3'], getJourneyCache('Paused'));
+
+            assert.sameMembers(resumed, ['keyA', 'keyB'], 'both journeys should be resumed');
+            assert.sameMembers(requests, [
+                '/interaction/v1/interactions/resume/id-A?versionNumber=1',
+                '/interaction/v1/interactions/resume/id-B?versionNumber=3',
+            ]);
+            assert.include(infos, ' - ✅ resumed journey keyA/1');
+            assert.include(infos, ' - ✅ resumed journey keyB/3');
+        });
+
+        it('Should show error code and text of SFMC if a multi-step journey cannot be resumed', async () => {
+            // GIVEN SFMC refuses to resume keyA with a reason and the request for keyB fails without a response
+            Journey.client = /** @type {typeof Journey.client} */ (
+                /** @type {unknown} */ ({
+                    rest: {
+                        post: async (/** @type {string} */ uri) => {
+                            const ex = new Error('Request failed with status code 400');
+                            if (uri.includes('id-A')) {
+                                Object.assign(ex, {
+                                    response: {
+                                        status: 400,
+                                        data: {
+                                            message: 'Journey cannot be resumed',
+                                            errorcode: 30000,
+                                        },
+                                    },
+                                });
+                            }
+                            throw ex;
+                        },
+                    },
+                })
+            );
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const originalError = Util.logger.error;
+            Util.logger.error = /** @type {typeof Util.logger.error} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let resumed;
+            try {
+                resumed = await Journey.execute(['keyA/1', 'keyB/3'], getJourneyCache('Paused'));
+            } finally {
+                Util.logger.error = originalError;
+            }
+            // THEN
+            assert.deepEqual(resumed, [], 'no journey should be resumed');
+            assert.include(
+                messages,
+                ' - Resuming journey keyA / Journey A failed: Request failed with status code 400: Journey cannot be resumed (Code 30000)'
+            );
+            assert.include(
+                messages,
+                ' - Resuming journey keyB / Journey B failed: Request failed with status code 400'
+            );
+        });
+
+        it('Should show error code and text of SFMC if a multi-step journey cannot be paused', async () => {
+            // GIVEN SFMC refuses to pause keyA with a reason and the request for keyB fails without a response
+            Journey.client = /** @type {typeof Journey.client} */ (
+                /** @type {unknown} */ ({
+                    rest: {
+                        post: async (/** @type {string} */ uri) => {
+                            const ex = new Error('Request failed with status code 400');
+                            if (uri.includes('id-A')) {
+                                Object.assign(ex, {
+                                    response: {
+                                        status: 400,
+                                        data: {
+                                            message: 'Journey cannot be paused',
+                                            errorcode: 30000,
+                                        },
+                                    },
+                                });
+                            }
+                            throw ex;
+                        },
+                    },
+                })
+            );
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const originalError = Util.logger.error;
+            Util.logger.error = /** @type {typeof Util.logger.error} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let paused;
+            try {
+                paused = await Journey.pause(['keyA/1', 'keyB/3'], getJourneyCache('Published'));
+            } finally {
+                Util.logger.error = originalError;
+            }
+            // THEN
+            assert.deepEqual(paused, [], 'no journey should be paused');
+            assert.include(
+                messages,
+                ' - Pausing journey keyA / Journey A failed: Request failed with status code 400: Journey cannot be paused (Code 30000)'
+            );
+            assert.include(
+                messages,
+                ' - Pausing journey keyB / Journey B failed: Request failed with status code 400'
+            );
+        });
+
+        it('Should show error code and text of SFMC if a transactional journey cannot be paused', async () => {
+            // GIVEN keyA is a transactional journey and SFMC refuses to pause it with a reason
+            const journeyCache = getJourneyCache('Published');
+            journeyCache.metadata.keyA.definitionType = 'Transactional';
+            Journey.client = /** @type {typeof Journey.client} */ (
+                /** @type {unknown} */ ({
+                    rest: {
+                        post: async () => {
+                            throw Object.assign(new Error('Request failed with status code 400'), {
+                                response: {
+                                    status: 400,
+                                    data: {
+                                        errors: [
+                                            {
+                                                errorCode: '30000',
+                                                developerMessage: 'Definition cannot be paused',
+                                                additionalInfo: {},
+                                            },
+                                        ],
+                                    },
+                                },
+                            });
+                        },
+                    },
+                })
+            );
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const originalError = Util.logger.error;
+            Util.logger.error = /** @type {typeof Util.logger.error} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let paused;
+            try {
+                paused = await Journey.pause(['keyA'], journeyCache);
+            } finally {
+                Util.logger.error = originalError;
+            }
+            // THEN
+            assert.deepEqual(paused, [], 'the journey should not be paused');
+            assert.include(
+                messages,
+                ' - Pausing journey keyA / Journey A failed: Request failed with status code 400: Definition cannot be paused (Code 30000)'
+            );
+        });
+
+        it('Should skip a journey that is already running on resume and return its key', async () => {
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const original = Util.logger.info;
+            Util.logger.info = /** @type {typeof Util.logger.info} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let resumed;
+            try {
+                resumed = await Journey.execute(['keyA'], getJourneyCache('Published'));
+            } finally {
+                Util.logger.info = original;
+            }
+            // THEN
+            assert.deepEqual(
+                resumed,
+                ['keyA'],
+                'the running journey should be returned as resumed'
+            );
+            assert.deepEqual(requests, [], 'no request should be sent');
+            assert.include(
+                messages,
+                ' - Skipping journey keyA / Journey A: it is already running, nothing to resume.'
+            );
+        });
+
+        it('Should refuse to resume a journey that is neither paused nor running', async () => {
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const original = Util.logger.error;
+            Util.logger.error = /** @type {typeof Util.logger.error} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let resumed;
+            try {
+                resumed = await Journey.execute(['keyA'], getJourneyCache('Draft'));
+            } finally {
+                Util.logger.error = original;
+            }
+            // THEN
+            assert.deepEqual(resumed, [], 'the journey should not be resumed');
+            assert.deepEqual(requests, [], 'no request should be sent');
+            assert.include(
+                messages,
+                ' - Resuming journey keyA / Journey A failed: only paused journeys can be resumed (status: Draft).'
+            );
+        });
+
+        it('Should skip a journey that is already paused on pause and return its key', async () => {
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const original = Util.logger.info;
+            Util.logger.info = /** @type {typeof Util.logger.info} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let paused;
+            try {
+                paused = await Journey.pause(['keyA'], getJourneyCache('Paused'));
+            } finally {
+                Util.logger.info = original;
+            }
+            // THEN
+            assert.deepEqual(paused, ['keyA'], 'the paused journey should be returned as paused');
+            assert.deepEqual(requests, [], 'no request should be sent');
+            assert.include(messages, ' - Skipping journey keyA / Journey A: it is already paused.');
+        });
+
+        it('Should refuse to pause a journey that is neither published nor paused', async () => {
+            // WHEN
+            /** @type {string[]} */
+            const messages = [];
+            const original = Util.logger.error;
+            Util.logger.error = /** @type {typeof Util.logger.error} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ message) => {
+                        messages.push(message);
+                    }
+                )
+            );
+            let paused;
+            try {
+                paused = await Journey.pause(['keyA'], getJourneyCache('Draft'));
+            } finally {
+                Util.logger.error = original;
+            }
+            // THEN
+            assert.deepEqual(paused, [], 'the journey should not be paused');
+            assert.deepEqual(requests, [], 'no request should be sent');
+            assert.include(
+                messages,
+                ' - Pausing journey keyA / Journey A failed: only published journeys can be paused (status: Draft).'
+            );
+        });
+
+        it('Should stop each journey with its own version', async () => {
+            Journey.retrieveForCache = async () => getJourneyCache('Published');
+
+            const stopped = await Journey.stop(['keyA/1', 'keyB/3']);
+
+            assert.sameMembers(stopped, ['keyA', 'keyB'], 'both journeys should be stopped');
+            assert.sameMembers(requests, [
+                '/interaction/v1/interactions/stop/id-A?versionNumber=1',
+                '/interaction/v1/interactions/stop/id-B?versionNumber=3',
+            ]);
+            assert.include(infos, ' - ⛔ stopped journey keyA / Journey A - Version 1');
+            assert.include(infos, ' - ⛔ stopped journey keyB / Journey B - Version 3');
+        });
+
+        it('Should audit each journey with its own version', async () => {
+            Journey.retrieveForCache = async () => getJourneyCache('Published');
+
+            const audited = await Journey.audit(['keyA/1', 'keyB/3']);
+
+            assert.sameMembers(audited, ['keyA', 'keyB'], 'both journeys should be audited');
+            assert.sameMembers(requests, [
+                '/interaction/v1/interactions/id-A/audit/all?versionNumber=1',
+                '/interaction/v1/interactions/id-B/audit/all?versionNumber=3',
+            ]);
+            assert.isTrue(
+                infos.some((message) => message.startsWith(' - Version 1:\n  - Publish version 1')),
+                'keyA should log version 1'
+            );
+            assert.isTrue(
+                infos.some((message) => message.startsWith(' - Version 3:\n  - Publish version 3')),
+                'keyB should log version 3'
+            );
+        });
+
+        it('Should audit journeys one after another so that each header is followed by its own versions', async () => {
+            Journey.retrieveForCache = async () => getJourneyCache('Published');
+
+            // keyA's responses arrive later than keyB's would; all 5 versions of keyA are audited
+            const audited = await Journey.audit(['keyA', 'keyB/3']);
+
+            assert.deepEqual(audited, ['keyA', 'keyB'], 'both journeys should be audited');
+            assert.deepEqual(
+                infos.map((message) => message.split('\n', 2)[0]),
+                [
+                    ' - Audit log for journey keyA / Journey A',
+                    ' - Version 5:',
+                    ' - Version 4:',
+                    ' - Version 3:',
+                    ' - Version 2:',
+                    ' - Version 1:',
+                    ' - Audit log for journey keyB / Journey B',
+                    ' - Version 3:',
+                ],
+                'header of each journey should be directly followed by its own version blocks'
+            );
+            assert.deepEqual(
+                requests,
+                [
+                    '/interaction/v1/interactions/id-A/audit/all?versionNumber=5',
+                    '/interaction/v1/interactions/id-A/audit/all?versionNumber=4',
+                    '/interaction/v1/interactions/id-A/audit/all?versionNumber=3',
+                    '/interaction/v1/interactions/id-A/audit/all?versionNumber=2',
+                    '/interaction/v1/interactions/id-A/audit/all?versionNumber=1',
+                    '/interaction/v1/interactions/id-B/audit/all?versionNumber=3',
+                ],
+                'keyB should only be requested after keyA is done'
+            );
+        });
+
+        it('Should print the name of an audit entry if it differs from the current journey name', async () => {
+            Journey.retrieveForCache = async () => getJourneyCache('Published');
+            Journey.client.rest.getBulk = /** @type {typeof Journey.client.rest.getBulk} */ (
+                /** @type {unknown} */ (
+                    async (/** @type {string} */ uri) => {
+                        const response = await delayedResponse(uri);
+                        if (uri.includes('id-A')) {
+                            response.items[0].name = 'Journey A old name';
+                        }
+                        return response;
+                    }
+                )
+            );
+
+            await Journey.audit(['keyA/1', 'keyB/3']);
+
+            assert.deepEqual(
+                infos.filter((message) => message.startsWith(' - Version')),
+                [
+                    ' - Version 1:\n  - Publish version 1 - ' +
+                        Util.getGrayMsg('2026-12-08 10:00:00') +
+                        ': tester\n    Name: Journey A old name\n',
+                    ' - Version 3:\n  - Publish version 3 - ' +
+                        Util.getGrayMsg('2026-12-08 10:00:00') +
+                        ': tester\n',
+                ],
+                'only the entry with a different name should print its name, and no key'
+            );
         });
     });
 });

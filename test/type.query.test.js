@@ -7,6 +7,10 @@ import cache from '../lib/util/cache.js';
 import File from '../lib/util/file.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
+import DataExtension from '../lib/metadataTypes/DataExtension.js';
+import Query from '../lib/metadataTypes/Query.js';
+import { Util } from '../lib/util/util.js';
+import { mock } from 'node:test';
 chai.use(chaiFiles);
 
 describe('type: query', () => {
@@ -239,6 +243,83 @@ describe('type: query', () => {
             return;
         });
 
+        it('Should only count the queries that --noUpdate really skipped in its skip message', async () => {
+            // GIVEN preparing one of the two existing queries fails
+            handler.setOptions({ noUpdate: true });
+            const originalPreDeployTasks = Query.preDeployTasks;
+            mock.method(Query, 'preDeployTasks', function (metadata, deployDir) {
+                if (metadata.key === 'testExisting_query_fixKeys') {
+                    throw new Error('could not prepare query');
+                }
+                return originalPreDeployTasks.call(this, metadata, deployDir);
+            });
+            const infos = [];
+            const originalInfo = Util.logger.info;
+            Util.logger.info = (message) => {
+                infos.push(String(message));
+                return originalInfo.call(Util.logger, message);
+            };
+            // WHEN
+            try {
+                await handler.deploy('testInstance/testBU', ['query']);
+            } finally {
+                Util.logger.info = originalInfo;
+                mock.restoreAll();
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'deploy should have thrown an error');
+            assert.deepEqual(
+                infos.filter((message) => message.includes('--noUpdate flag is set')),
+                [' ☇ skipping update of 1 query: --noUpdate flag is set'],
+                'skip message should be printed once and not count the query that was skipped due to an error'
+            );
+            assert.include(
+                infos,
+                'query upsert: 1 of 1 created / 0 of 2 updated',
+                'upsert summary should still count both existing queries in the update total'
+            );
+            assert.equal(
+                testUtils.getRestCallout('patch', '/automation/v1/queries/%'),
+                null,
+                'there should have been no patch'
+            );
+            return;
+        });
+
+        it('Should not print the --noUpdate skip message if all query updates were skipped for other reasons', async () => {
+            // GIVEN preparing the only query to update fails
+            handler.setOptions({ noUpdate: true });
+            mock.method(Query, 'preDeployTasks', () => {
+                throw new Error('could not prepare query');
+            });
+            const infos = [];
+            const originalInfo = Util.logger.info;
+            Util.logger.info = (message) => {
+                infos.push(String(message));
+                return originalInfo.call(Util.logger, message);
+            };
+            // WHEN
+            try {
+                await handler.deploy('testInstance/testBU', ['query'], ['testExisting_query']);
+            } finally {
+                Util.logger.info = originalInfo;
+                mock.restoreAll();
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'deploy should have thrown an error');
+            assert.lengthOf(
+                infos.filter((message) => message.includes('--noUpdate flag is set')),
+                0,
+                'skip message should not be printed as --noUpdate skipped nothing'
+            );
+            assert.include(
+                infos,
+                'query upsert: 0 of 0 created / 0 of 1 updated',
+                'upsert summary should be unchanged'
+            );
+            return;
+        });
+
         it('Should deploy and execute with --execute', async () => {
             handler.setOptions({ execute: true });
             // WHEN
@@ -267,6 +348,73 @@ describe('type: query', () => {
                 testUtils.getAPIHistoryLength(),
                 11,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should not execute a query with --execute whose target dataExtension failed in the same deploy but execute the others', async () => {
+            handler.setOptions({ execute: true });
+            // let the update of testExisting_dataExtension fail
+            const originalDeUpdate = DataExtension.update;
+            DataExtension.update = async (metadata) => {
+                Util.logger.error(
+                    ` ☇ error updating dataExtension '${metadata.CustomerKey}': simulated failure`
+                );
+                return null;
+            };
+            // only testExisting_query depends on testExisting_dataExtension in this deploy
+            const originalGetJsonFromFS = Query.getJsonFromFS;
+            Query.getJsonFromFS = async (...args) => {
+                const metadata = await originalGetJsonFromFS.apply(Query, args);
+                if (metadata.testNew_query) {
+                    metadata.testNew_query.r__dataExtension_key =
+                        'testExisting_dataExtension_exclusion';
+                }
+                return metadata;
+            };
+            const executedBatches = [];
+            const originalQueryExecute = Query.execute;
+            Query.execute = async (keyArr) => {
+                executedBatches.push(keyArr);
+                return originalQueryExecute.call(Query, keyArr);
+            };
+            let deployed;
+            let messages;
+            try {
+                ({ result: deployed, messages } = await testUtils.runCapturing(
+                    ['error', 'warn'],
+                    () =>
+                        handler.deploy('testInstance/testBU', {
+                            dataExtension: ['testExisting_dataExtension'],
+                            query: ['testExisting_query', 'testNew_query'],
+                        })
+                ));
+            } finally {
+                DataExtension.update = originalDeUpdate;
+                Query.getJsonFromFS = originalGetJsonFromFS;
+                Query.execute = originalQueryExecute;
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'skipped execute should set a non-zero exit code');
+            assert.deepEqual(
+                Object.keys(deployed['testInstance/testBU']?.query || {}).toSorted(),
+                ['testExisting_query', 'testNew_query'],
+                'both queries should still have been deployed'
+            );
+            assert.deepEqual(
+                executedBatches,
+                [['testNew_query']],
+                'only the query without failed dependencies should have been executed'
+            );
+            assert.include(
+                messages,
+                ' ☇ skipping execute of query testExisting_query: depends on items that failed in this deploy: dataExtension:"testExisting_dataExtension"',
+                'skipped query should be logged with the failed dataExtension'
+            );
+            assert.include(
+                messages,
+                'mcdev execute testInstance/testBU -m "query:testExisting_query"',
+                'execute command for the skipped query should be logged'
             );
             return;
         });
@@ -572,7 +720,7 @@ describe('type: query', () => {
             const resultFixKeys = await handler.fixKeys(
                 'testInstance/testBU',
                 ['query'],
-                ['testExisting_query_fixKeysSuffix', 'testExisting_query']
+                ['testExisting_query_fixKeysSuffix']
             );
             // THEN
             assert.equal(process.exitCode, 0, 'fixKeys should not have thrown an error');
@@ -612,8 +760,40 @@ describe('type: query', () => {
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
-                14,
+                12,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should fixKeys for all given keys, not only the first one', async () => {
+            // WHEN
+            handler.setOptions({ keySuffix: '', skipInteraction: { fixKeysReretrieve: false } });
+            const resultFixKeys = await handler.fixKeys(
+                'testInstance/testBU',
+                ['query'],
+                [
+                    'testExisting_query',
+                    'testExisting_query_fixKeys',
+                    'testExisting_query_fixKeysSuffix',
+                ]
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'fixKeys should not have thrown an error');
+            const patchCallouts = testUtils.getRestCallout(
+                'patch',
+                '/automation/v1/queries/%',
+                true
+            );
+            assert.deepEqual(
+                patchCallouts.map((callout) => callout.key).toSorted(),
+                ['testExisting_query_fixedKeys', 'testExisting_query_fixedKeysSuffix'],
+                'every given key that does not match its name should have been sent with the new key'
+            );
+            assert.equal(
+                resultFixKeys['testInstance/testBU']['query'].length,
+                2,
+                'returned number of keys does not correspond to number of expected fixed keys'
             );
             return;
         });

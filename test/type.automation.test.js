@@ -1,4 +1,5 @@
 import * as chai from 'chai';
+/** @type {typeof chai.assert} */
 const assert = chai.assert;
 const expect = chai.expect;
 
@@ -8,7 +9,25 @@ import * as testUtils from './utils.js';
 import File from '../lib/util/file.js';
 import handler from '../lib/index.js';
 import Automation from '../lib/metadataTypes/Automation.js';
+import Query from '../lib/metadataTypes/Query.js';
+import { Util } from '../lib/util/util.js';
 chai.use(chaiFiles);
+
+/**
+ * helper that turns the schedule of testExisting_automation into one that runs only once
+ *
+ * @param {string} startDate local start date without timezone
+ * @returns {Promise.<void>} -
+ */
+async function mockRunOnlyOnce(startDate) {
+    // only changes the file in the mocked file system
+    const path =
+        'test/resources/9999999/legacy/v1/beta/bulk/automations/automation/definition/RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow/get-response.json';
+    const response = JSON.parse(await File.readFile(path, 'utf8'));
+    response.scheduleObject.startDate = startDate;
+    response.scheduleObject.iCalRecur = 'FREQ=DAILY;COUNT=1;INTERVAL=1';
+    await File.writeFile(path, JSON.stringify(response));
+}
 
 describe('type: automation', function () {
     // file-system heavy suite: keep it green on slow/loaded machines
@@ -531,6 +550,47 @@ describe('type: automation', function () {
             return;
         });
 
+        it('Should name the automation in the warning about a single run in the future', async () => {
+            // GIVEN
+            // only changes the file in the mocked file system
+            const path =
+                'deploy/testInstance/testBU/automation/testExisting_automation.automation-meta.json';
+            const automation = JSON.parse(await File.readFile(path, 'utf8'));
+            automation.schedule.startDate = `${new Date().getFullYear() + 2}-01-15T10:00:00`;
+            await File.writeFile(path, JSON.stringify(automation));
+            // WHEN
+            const { messages } = await testUtils.deployCapturing('warn', 'automation', [
+                'testExisting_automation',
+            ]);
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.deepEqual(
+                messages.filter((message) => message.includes('will run only once')),
+                [
+                    ' - automation testExisting_automation: will run only once. Please make sure this is intended and that the start date is in the future.',
+                ],
+                'expected one warning that names the automation'
+            );
+            return;
+        });
+
+        it('Should name the automation in the warning about a single run in the past', async () => {
+            // WHEN
+            const { messages } = await testUtils.deployCapturing('warn', 'automation', [
+                'testExisting_automation',
+            ]);
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.deepEqual(
+                messages.filter((message) => message.includes('will run only once')),
+                [
+                    ' - automation testExisting_automation: will run only once but its start date is in the past. While this can be saved, it cannot be scheduled.',
+                ],
+                'expected one warning that names the automation'
+            );
+            return;
+        });
+
         it('Should update & schedule an automation with --schedule option', async () => {
             // WHEN
             handler.setOptions({ schedule: true });
@@ -599,6 +659,146 @@ describe('type: automation', function () {
             return;
         });
 
+        it('Should not schedule an automation with --schedule whose activity failed in the same deploy but schedule the others', async () => {
+            // WHEN
+            handler.setOptions({ schedule: true });
+            // let the update of testExisting_query fail
+            const originalQueryUpdate = Query.update;
+            Query.update = async (metadata) => {
+                Util.logger.error(` ☇ error updating query '${metadata.key}': simulated failure`);
+                return null;
+            };
+            // only testExisting_automation uses testExisting_query in this deploy
+            const originalGetJsonFromFS = Automation.getJsonFromFS;
+            Automation.getJsonFromFS = async (...args) => {
+                const metadata = await originalGetJsonFromFS.apply(Automation, args);
+                for (const step of metadata.testNew_automation?.steps || []) {
+                    step.activities = step.activities.filter(
+                        (activity) => activity.r__type !== 'query'
+                    );
+                }
+                return metadata;
+            };
+            let deployed;
+            let messages;
+            try {
+                ({ result: deployed, messages } = await testUtils.runCapturing(
+                    ['error', 'warn'],
+                    () =>
+                        handler.deploy('testInstance/testBU', {
+                            query: ['testExisting_query'],
+                            automation: ['testExisting_automation', 'testNew_automation'],
+                            verification: ['testNew_automation__s1.7'],
+                        })
+                ));
+            } finally {
+                Query.update = originalQueryUpdate;
+                Automation.getJsonFromFS = originalGetJsonFromFS;
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'skipped schedule should set a non-zero exit code');
+            assert.deepEqual(
+                Object.keys(deployed['testInstance/testBU']?.automation || {}).toSorted(),
+                ['testExisting_automation', 'testNew_automation'],
+                'both automations should still have been deployed'
+            );
+            const scheduleCalls = testUtils.getRestCallout(
+                'post',
+                '/legacy/v1/beta/bulk/automations/automation/definition/?action=schedule',
+                true,
+                true
+            );
+            assert.deepEqual(
+                scheduleCalls.map((call) => call.id),
+                [deployed['testInstance/testBU'].automation.testNew_automation.legacyId],
+                'only the automation without failed activities should have been scheduled'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'post',
+                    '/legacy/v1/beta/bulk/automations/automation/definition/?action=pauseSchedule',
+                    false,
+                    true
+                ),
+                'the skipped automation should not have been paused'
+            );
+            assert.include(
+                messages,
+                ' ☇ skipping schedule of automation testExisting_automation: depends on items that failed in this deploy: query:"testExisting_query"',
+                'skipped automation should be logged with the failed activity'
+            );
+            assert.include(
+                messages,
+                'mcdev schedule testInstance/testBU -m "automation:testExisting_automation"',
+                'schedule command for the skipped automation should be logged'
+            );
+            return;
+        });
+
+        it('Should update but not schedule a scheduled automation with --schedule when an activity failed in the same deploy', async () => {
+            // WHEN
+            handler.setOptions({ schedule: true });
+            // let the update of testExisting_query fail
+            const originalQueryUpdate = Query.update;
+            Query.update = async (metadata) => {
+                Util.logger.error(` ☇ error updating query '${metadata.key}': simulated failure`);
+                return null;
+            };
+            // let the automation be scheduled on the server
+            const originalAutomationUpdate = Automation.update;
+            Automation.update = (metadata, metadataBefore) =>
+                originalAutomationUpdate.call(Automation, metadata, {
+                    ...metadataBefore,
+                    status: 'Scheduled',
+                });
+            let deployed;
+            let messages;
+            try {
+                ({ result: deployed, messages } = await testUtils.runCapturing(
+                    ['error', 'warn'],
+                    () =>
+                        handler.deploy('testInstance/testBU', {
+                            query: ['testExisting_query'],
+                            automation: ['testExisting_automation'],
+                        })
+                ));
+            } finally {
+                Query.update = originalQueryUpdate;
+                Automation.update = originalAutomationUpdate;
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'skipped schedule should set a non-zero exit code');
+            assert.deepEqual(
+                Object.keys(deployed['testInstance/testBU']?.automation || {}),
+                ['testExisting_automation'],
+                'automation should have been updated'
+            );
+            assert.isNotNull(
+                testUtils.getRestCallout('patch', '/automation/v1/automations/%', false, true),
+                'automation should have been updated'
+            );
+            assert.isNull(
+                testUtils.getRestCallout(
+                    'post',
+                    '/legacy/v1/beta/bulk/automations/automation/definition/?action=schedule',
+                    false,
+                    true
+                ),
+                'automation should not have been scheduled'
+            );
+            assert.include(
+                messages,
+                ' ☇ skipping schedule of automation testExisting_automation: depends on items that failed in this deploy: query:"testExisting_query"',
+                'skipped schedule should be logged with the failed activity'
+            );
+            assert.include(
+                messages,
+                'mcdev schedule testInstance/testBU -m "automation:testExisting_automation"',
+                'schedule command for the skipped automation should be logged'
+            );
+            return;
+        });
+
         it('Should update & runOnce an automation with --execute option', async () => {
             // WHEN
             handler.setOptions({ execute: true });
@@ -662,6 +862,74 @@ describe('type: automation', function () {
                 testUtils.getAPIHistoryLength(),
                 56,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+            );
+            return;
+        });
+
+        it('Should not execute an automation with --execute whose activity failed in the same deploy but execute the others', async () => {
+            // WHEN
+            handler.setOptions({ execute: true });
+            // let the update of testExisting_query fail
+            const originalQueryUpdate = Query.update;
+            Query.update = async (metadata) => {
+                Util.logger.error(` ☇ error updating query '${metadata.key}': simulated failure`);
+                return null;
+            };
+            // only testExisting_automation uses testExisting_query in this deploy
+            const originalGetJsonFromFS = Automation.getJsonFromFS;
+            Automation.getJsonFromFS = async (...args) => {
+                const metadata = await originalGetJsonFromFS.apply(Automation, args);
+                for (const step of metadata.testNew_automation?.steps || []) {
+                    step.activities = step.activities.filter(
+                        (activity) => activity.r__type !== 'query'
+                    );
+                }
+                return metadata;
+            };
+            const executedBatches = [];
+            const originalAutomationExecute = Automation.execute;
+            Automation.execute = async (keyArr) => {
+                executedBatches.push(keyArr);
+                return originalAutomationExecute.call(Automation, keyArr);
+            };
+            let deployed;
+            let messages;
+            try {
+                ({ result: deployed, messages } = await testUtils.runCapturing(
+                    ['error', 'warn'],
+                    () =>
+                        handler.deploy('testInstance/testBU', {
+                            query: ['testExisting_query'],
+                            automation: ['testExisting_automation', 'testNew_automation'],
+                            verification: ['testNew_automation__s1.7'],
+                        })
+                ));
+            } finally {
+                Query.update = originalQueryUpdate;
+                Automation.getJsonFromFS = originalGetJsonFromFS;
+                Automation.execute = originalAutomationExecute;
+            }
+            // THEN
+            assert.equal(process.exitCode, 1, 'skipped execute should set a non-zero exit code');
+            assert.deepEqual(
+                Object.keys(deployed['testInstance/testBU']?.automation || {}).toSorted(),
+                ['testExisting_automation', 'testNew_automation'],
+                'both automations should still have been deployed'
+            );
+            assert.deepEqual(
+                executedBatches,
+                [['testNew_automation']],
+                'only the automation without failed activities should have been executed'
+            );
+            assert.include(
+                messages,
+                ' ☇ skipping execute of automation testExisting_automation: depends on items that failed in this deploy: query:"testExisting_query"',
+                'skipped automation should be logged with the failed activity'
+            );
+            assert.include(
+                messages,
+                'mcdev execute testInstance/testBU -m "automation:testExisting_automation"',
+                'execute command for the skipped automation should be logged'
             );
             return;
         });
@@ -1172,6 +1440,69 @@ describe('type: automation', function () {
             );
             return;
         });
+
+        it('Should schedule an automation that runs only once if its start date is in the future', async () => {
+            // GIVEN
+            await mockRunOnlyOnce(`${new Date().getFullYear() + 2}-01-15T10:00:00`);
+            // WHEN
+            const { result: scheduled, messages } = await testUtils.runCapturing('warn', () =>
+                handler.schedule('testInstance/testBU', ['automation'], ['testExisting_automation'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'schedule should not have thrown an error');
+            assert.deepEqual(
+                scheduled['testInstance/testBU']?.automation,
+                ['testExisting_automation'],
+                'automation should have been scheduled'
+            );
+            assert.lengthOf(
+                testUtils.getRestCallout(
+                    'post',
+                    '/legacy/v1/beta/bulk/automations/automation/definition/?action=schedule',
+                    true
+                ),
+                1,
+                'expected one schedule request'
+            );
+            assert.include(
+                messages,
+                ' - automation testExisting_automation: will run only once. Please make sure this is intended and that the start date is in the future.',
+                'expected a warning about the single run'
+            );
+            return;
+        });
+
+        it('Should not schedule an automation that runs only once if its start date is in the past', async () => {
+            // GIVEN
+            await mockRunOnlyOnce('2022-07-30T00:00:00');
+            // WHEN
+            const { result: scheduled, messages } = await testUtils.runCapturing('error', () =>
+                handler.schedule('testInstance/testBU', ['automation'], ['testExisting_automation'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 1, 'schedule should have logged an error');
+            assert.isEmpty(
+                scheduled['testInstance/testBU']?.automation || [],
+                'automation should not have been scheduled'
+            );
+            assert.isEmpty(
+                testUtils.getRestCallout(
+                    'post',
+                    '/legacy/v1/beta/bulk/automations/automation/definition/?action=schedule',
+                    true,
+                    true
+                ) || [],
+                'no schedule request expected'
+            );
+            assert.deepEqual(
+                messages.filter((message) => message.includes('will run only once')),
+                [
+                    ' ☇ skipping automation testExisting_automation (Will run every hour, effective 5-3-2025 at 10:45  through Wednesday 7 June 2079): will run only once but its start date is in the past. While this can be saved, it cannot be scheduled.',
+                ],
+                'expected the automation to be skipped with an error that names it once'
+            );
+            return;
+        });
     });
 
     describe('Execute ================', () => {
@@ -1264,6 +1595,113 @@ describe('type: automation', function () {
                 'returned keys do not correspond to expected fixed keys'
             );
 
+            return;
+        });
+
+        it('Should log the automation as executed when Marketing Cloud started a run', async () => {
+            // WHEN
+            const { result: executedKeys, messages } = await testUtils.runCapturing(
+                ['info', 'warn'],
+                () =>
+                    handler.execute(
+                        'testInstance/testBU',
+                        ['automation'],
+                        ['testExisting_automation']
+                    )
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'execute should not have thrown an error');
+            assert.deepEqual(
+                executedKeys['testInstance/testBU']?.automation,
+                ['testExisting_automation'],
+                'automation was supposed to be executed'
+            );
+            assert.ok(
+                messages.includes(' - executed automation: testExisting_automation'),
+                'started run should be logged as executed'
+            );
+            assert.ok(
+                messages.includes('Executed 1 of 1 items'),
+                'summary should count the started run'
+            );
+            assert.ok(
+                messages.every((msg) => !msg.includes('was not executed')),
+                'a started run should not be reported as not executed'
+            );
+            return;
+        });
+
+        it('Should not report an automation as executed if Marketing Cloud accepted the start request without starting a run', async () => {
+            // WHEN
+            const { result: executedKeys, messages } = await testUtils.runCapturing(
+                ['info', 'warn'],
+                () =>
+                    handler.execute(
+                        'testInstance/testBU',
+                        ['automation'],
+                        ['testExisting_automation_notStarted']
+                    )
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'execute should not have thrown an error');
+            assert.deepEqual(
+                executedKeys['testInstance/testBU']?.automation ?? [],
+                [],
+                'automation was not supposed to be returned as executed'
+            );
+            assert.ok(
+                messages.includes(
+                    ' ☇ automation: testExisting_automation_notStarted was not executed: Marketing Cloud accepted the start request but did not start a run. Seen for automations whose schedule is paused and that were never started with "Run Once" in Automation Studio. Start it once there or activate its schedule (mcdev schedule), then execute it again.'
+                ),
+                'warning about the ignored start request should be logged'
+            );
+            assert.ok(
+                messages.every((msg) => !msg.startsWith(' - executed')),
+                'automation should not be logged as executed'
+            );
+            assert.ok(
+                messages.includes('Executed 0 of 1 items'),
+                'summary should not count the ignored start request'
+            );
+            return;
+        });
+
+        it('Should report an automation as already running if Marketing Cloud skipped the start request, and still execute the others', async () => {
+            // WHEN
+            const { result: executedKeys, messages } = await testUtils.runCapturing(
+                ['info', 'warn'],
+                () =>
+                    handler.execute(
+                        'testInstance/testBU',
+                        ['automation'],
+                        ['testExisting_automation_running', 'testExisting_automation']
+                    )
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'execute should not have thrown an error');
+            assert.deepEqual(
+                executedKeys['testInstance/testBU']?.automation,
+                ['testExisting_automation'],
+                'only the automation whose run was started should be returned'
+            );
+            assert.ok(
+                messages.includes(
+                    ' ☇ automation: testExisting_automation_running was not executed: it is already running and Marketing Cloud skipped this start request.'
+                ),
+                'warning about the running automation should be logged'
+            );
+            assert.ok(
+                messages.every((msg) => !msg.includes('did not start a run')),
+                'a running automation should not be reported as not started'
+            );
+            assert.ok(
+                messages.includes(' - executed automation: testExisting_automation'),
+                'the other automation should be logged as executed'
+            );
+            assert.ok(
+                messages.includes('Executed 1 of 2 items'),
+                'summary should only count the started run'
+            );
             return;
         });
 

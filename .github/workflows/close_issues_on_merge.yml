@@ -1,23 +1,23 @@
 name: Close issues related to a merged pull request based on master branch.
 
 on:
-  pull_request:
-    types: [closed]
-    branches:
-      - develop
-      - hotfix
+    pull_request:
+        types: [closed]
+        branches:
+            - develop
+            - hotfix
 
 jobs:
-  closeIssueOnPrMergeTrigger:
-    permissions:
-      contents: read
-      pull-requests: read
-      issues: write
+    closeIssueOnPrMergeTrigger:
+        permissions:
+            contents: read
+            pull-requests: read
+            issues: write
 
-    runs-on: ubuntu-latest
+        runs-on: ubuntu-latest
 
-    steps:
-      - name: Closes issues related to a merged pull request.
-        uses: ldez/gha-mjolnir@v1.5.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        steps:
+            - name: Closes issues related to a merged pull request.
+              uses: ldez/gha-mjolnir@5574ed1f1151e4d2f11e3513cd85920a3a46bb7b # v1.5.0
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

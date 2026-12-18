@@ -220,18 +220,19 @@ export function mockSetup(isDeploy) {
     }
     // no need to execute this again if we ran it a 2nd time for deploy - already done in standard setup
     if (!isDeploy) {
-        // reset all options to default
-        const resetOptions = {};
-        // get known options and make sure none are set
-        for (const option in handler.knownOptions) {
-            resetOptions[option] = undefined;
+        // reset all options to default. This cannot go through handler.setOptions(): it ignores
+        // undefined values on purpose, so unset CLI arguments do not overwrite defaults.
+        for (const key of Object.keys(Util.OPTIONS)) {
+            delete Util.OPTIONS[key];
         }
-        // Only the argument-free npm test runner opts into mcdev's errors-only logging.
-        resetOptions.silent = process.env.MCDEV_FULL_TEST_SUITE === '1';
-        resetOptions.debug = false;
-        resetOptions.noLogFile = true;
-
-        handler.setOptions(resetOptions);
+        // setOptions() stores --skipInteraction outside of Util.OPTIONS
+        Util.skipInteraction = null;
+        handler.setOptions({
+            // Only the argument-free npm test runner opts into mcdev's errors-only logging.
+            silent: process.env.MCDEV_FULL_TEST_SUITE === '1',
+            debug: false,
+            noLogFile: true,
+        });
     }
     File.prettierConfig = null;
     File.prettierConfigFileType = null;
@@ -483,7 +484,7 @@ export function getWriteRequests() {
 /**
  * runs a deploy while capturing the given log level.
  *
- * @param {'warn'|'error'} level logger method to capture
+ * @param {'info'|'warn'|'error'} level logger method to capture
  * @param {string} type metadata type to deploy
  * @param {string[]} keys keys to deploy
  * @returns {Promise.<{result: object, messages: string[]}>} deploy result and captured messages
@@ -495,7 +496,7 @@ export async function deployCapturing(level, type, keys) {
 /**
  * runs a delete while capturing the given log level.
  *
- * @param {'info'|'warn'|'error'} level logger method to capture
+ * @param {'info'|'warn'|'error'|('info'|'warn'|'error')[]} level logger method(s) to capture
  * @param {string|Object.<string, string[]>} type metadata type to delete, or type => keys map
  * @param {string|string[]} [key] key(s) to delete; omit when type is a type => keys map
  * @returns {Promise.<{result: boolean, messages: string[]}>} delete result and captured messages
@@ -508,7 +509,7 @@ export async function deleteCapturing(level, type, key) {
  * runs a handler command while capturing the given log level.
  * handler commands restart the logger, hence the capture is re-applied after every Util.startLogger call
  *
- * @param {'info'|'warn'|'error'} level logger method to capture
+ * @param {'info'|'warn'|'error'|('info'|'warn'|'error')[]} level logger method(s) to capture
  * @param {function(): Promise.<object|boolean>} run handler command
  * @returns {Promise.<{result: object|boolean, messages: string[]}>} command result and captured messages
  */
@@ -516,12 +517,15 @@ export async function runCapturing(level, run) {
     const messages = [];
     const originalStartLogger = Util.startLogger;
     const capture = () => {
-        const original = Util.logger[level];
-        Util.logger[level] = (message) => {
-            messages.push(String(message));
-            return original.call(Util.logger, message);
-        };
-        if (level === 'error') {
+        for (const lvl of [level].flat()) {
+            const original = Util.logger[lvl];
+            Util.logger[lvl] = (message) => {
+                messages.push(String(message));
+                return original.call(Util.logger, message);
+            };
+            if (lvl !== 'error') {
+                continue;
+            }
             // errorStack logs via winston directly and hence bypasses Util.logger.error
             const originalErrorStack = Util.logger.errorStack;
             Util.logger.errorStack = (ex, message) => {

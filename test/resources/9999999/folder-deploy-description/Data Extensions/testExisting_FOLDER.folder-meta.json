@@ -1,0 +1,8 @@
+{
+    "Name": "testExisting_FOLDER",
+    "Description": "changed description, never sent on update",
+    "ContentType": "dataextension",
+    "IsActive": true,
+    "IsEditable": true,
+    "AllowChildren": true
+}

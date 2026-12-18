@@ -487,8 +487,20 @@ describe('type: mobileMessage', () => {
 
             const errors = [];
             const warnings = [];
+            const infos = [];
             const originalError = Util.logger.error;
             const originalWarn = Util.logger.warn;
+            const originalInfo = Util.logger.info;
+            /**
+             * Captures the upsert summary while preserving the configured logger behavior.
+             *
+             * @param {unknown} message logger message
+             * @returns {import('winston').Logger} logger instance
+             */
+            Util.logger.info = function (message) {
+                infos.push(String(message));
+                return originalInfo.call(this, message);
+            };
             /**
              * Captures upsert errors while preserving the configured logger behavior.
              *
@@ -514,8 +526,14 @@ describe('type: mobileMessage', () => {
             } finally {
                 Util.logger.error = originalError;
                 Util.logger.warn = originalWarn;
+                Util.logger.info = originalInfo;
             }
             assert.equal(process.exitCode, 1, 'deploy should have set an error exit code');
+            assert.include(
+                infos,
+                'mobileMessage upsert: 0 of 0 created / 0 of 1 updated',
+                'upsert summary should count the skipped mobileMessage in the update total'
+            );
             assert.lengthOf(
                 warnings.filter((message) => message.includes('name "Duplicate SMS" is used by')),
                 0,
@@ -584,7 +602,11 @@ describe('type: mobileMessage', () => {
             assert.include(duplicateError?.message, 'targetOne');
             assert.include(duplicateError?.message, 'targetTwo');
             assert.equal(creates.length, 0, 'ambiguity must stop before any create is queued');
-            assert.equal(updates.length, 0, 'ambiguity must stop before any update is queued');
+            assert.deepEqual(
+                updates,
+                [null],
+                'ambiguity must count the item as a skipped update without queuing it'
+            );
         });
 
         it('Should orchestrate a MobileMessage key and name miss as a create', async () => {

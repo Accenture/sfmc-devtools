@@ -19,6 +19,39 @@ export type TypeKeyCombo = import("../../types/mcdev.d.js").TypeKeyCombo;
  */
 declare class Journey extends MetadataType {
     /**
+     * journey key => key of the transactionalEmail whose deletion removed the journey as well; only valid for the current delete command (reset in {@link Mcdev.deleteByKey})
+     *
+     * @type {Map.<string, string>}
+     */
+    static _deletedWithTransactionalEmail: Map<string, string>;
+    /**
+     * journey key => transactionalEmail update prepared during deploy for a Published or Paused transactional journey; run after the upsert (see {@link Journey.deploy})
+     *
+     * @type {Object.<string, {status: string, transactionalEmailKey: string, changes: {field: string, before: string|boolean|string[], after: string|boolean|string[]}[], patch: object}>}
+     */
+    static _liveTransactionalUpdates: {
+        [x: string]: {
+            status: string;
+            transactionalEmailKey: string;
+            changes: {
+                field: string;
+                before: string | boolean | string[];
+                after: string | boolean | string[];
+            }[];
+            patch: object;
+        };
+    };
+    /**
+     * splits the journey input of the user into key or id and the optional version.
+     * Accepts `<key>`, `<key>/<version>`, `id:<id>`, `id:<id>/<version>` and the `%23`-prefixed id copied from the journey URL (with or without `id:`).
+     * Journey keys cannot contain a forward-slash, hence everything after the first one is the version.
+     *
+     * @private
+     * @param {string} input key or id of the journey, optionally followed by /<version>
+     * @returns {{key: string, objectId: string, version: string}} key is only set for key input, objectId only for id input, version only if one was appended; an empty version (trailing slash) counts as none
+     */
+    private static _parseKeyInput;
+    /**
      * Retrieves Metadata of Journey
      *
      * @param {string} retrieveDir Directory where retrieved metadata directory will be saved
@@ -28,6 +61,14 @@ declare class Journey extends MetadataType {
      * @returns {Promise.<MetadataTypeMapObj>} Promise
      */
     static retrieve(retrieveDir: string, _?: void | string[], __?: void | string[], key?: string): Promise<MetadataTypeMapObj>;
+    /**
+     * helper for {@link Journey.deleteByKey}: SFMC deletes the transactionalEmail of a published transactional journey together with the journey, but keeps it if the journey had been turned into a draft. A transactionalEmail left behind blocks reusing its key, hence it is deleted as well.
+     *
+     * @param {string} journeyKey key of the deleted transactional journey
+     * @param {string} transactionalEmailKey key of its transactionalEmail
+     * @returns {Promise.<void>} -
+     */
+    static _deleteTransactionalEmailOfDeletedJourney(journeyKey: string, transactionalEmailKey: string): Promise<void>;
     /**
      * Updates a single item
      *
@@ -106,6 +147,18 @@ declare class Journey extends MetadataType {
      */
     private static _postRetrieveTasks_activities;
     /**
+     * helper for {@link Journey._postRetrieveTasks_activities}: sets the email of a transactional journey to the one of its transactionalEmail.
+     * SFMC does not write a later change of the email back into the journey, so the emailId stored in the journey can be outdated; deploying it again would restore the old email.
+     * Subject, preheader and activity name are left as SFMC stores them in the journey.
+     *
+     * @param {MetadataTypeItem} metadata a single journey
+     * @param {object} triggeredSend triggeredSend of its email activity
+     * @param {string} assetKey customerKey of the email used by the transactionalEmail
+     * @param {string} transactionalEmailKey key of the transactionalEmail
+     * @returns {void}
+     */
+    static _setEmailOfTransactionalEmail(metadata: MetadataTypeItem, triggeredSend: object, assetKey: string, transactionalEmailKey: string): void;
+    /**
      * prepares a TSD for deployment
      * ! BETA RELEASE of journey support (v4.3.0); it so far only resolves a limited amount of dependencies and will likely break during cross-BU deployments!
      *
@@ -113,6 +166,59 @@ declare class Journey extends MetadataType {
      * @returns {Promise.<MetadataTypeItem>} metadata object
      */
     static preDeployTasks(metadata: MetadataTypeItem): Promise<MetadataTypeItem>;
+    /**
+     * helper for {@link Journey.preDeployTasks} that returns the key the journey gets on the BU
+     *
+     * @private
+     * @param {MetadataTypeItem} metadata journey from the deploy folder
+     * @returns {string} key including --keySuffix if that is set
+     */
+    private static _getKeyWithSuffix;
+    /**
+     * helper for {@link Journey.preDeployTasks} and {@link Journey.createOrUpdate}: keys of journeys are fixed, hence --keySuffix cannot be applied to a journey that exists under the key from the deploy folder.
+     * --changeKeyField and --changeKeyValue take precedence over --keySuffix and are refused by {@link MetadataType.createOrUpdate}.
+     *
+     * @private
+     * @param {MetadataTypeItem} metadata journey from the deploy folder
+     * @returns {boolean} true if --keySuffix would change the key of an existing journey
+     */
+    private static _isKeySuffixRefused;
+    /**
+     * helper for {@link Journey.preDeployTasks}: checks a deploy of a transactional journey that is Published or Paused on the BU and prepares the update of its transactionalEmail.
+     * The journey itself is never updated. Throws if the item has to be skipped.
+     * Without --refresh or --publish, an item whose transactionalEmail would not change is skipped with an info message instead.
+     *
+     * @private
+     * @param {MetadataTypeItem} metadata journey from the deploy folder (after the folder was resolved)
+     * @param {MetadataTypeItem} cachedVersion journey on the BU
+     * @returns {void}
+     */
+    private static _prepareLiveTransactionalUpdate;
+    /**
+     * helper for {@link Journey._prepareLiveTransactionalUpdate}
+     *
+     * @private
+     * @param {string|string[]} value list of email addresses as array or separated by semicolon
+     * @returns {string[]} list of email addresses
+     */
+    private static _toAddressList;
+    /**
+     * helper for {@link Journey._prepareLiveTransactionalUpdate} that copies the fields of a transactionalEmail object (subscriptions, options) that its update accepts
+     *
+     * @private
+     * @param {string} area name of the object in the transactionalEmail
+     * @param {object} [values] object of the transactionalEmail on the BU
+     * @returns {object} copy without fields the update refuses
+     */
+    private static _getUpdateableFields;
+    /**
+     * helper for {@link Journey.deploy}: updates the transactionalEmails of the Published or Paused transactional journeys prepared during this deploy.
+     * Published journeys are paused before and resumed after the update, as Journey Builder does it; Paused journeys stay paused.
+     *
+     * @private
+     * @returns {Promise.<void>} -
+     */
+    private static _runLiveTransactionalUpdates;
     /**
      * helper for {@link Journey.preDeployTasks}
      *
@@ -168,7 +274,7 @@ declare class Journey extends MetadataType {
      * a function to validate the journey via API
      *
      * @param {string[]} keyArr keys or ids of the metadata
-     * @returns {Promise.<string[]>} Returns list of updated keys/ids that were published. Success could only be seen with a delay in the UI because the publish-endpoint is async
+     * @returns {Promise.<string[]>} Returns list of keys of the journeys that were validated without errors
      */
     static validate(keyArr: string[]): Promise<string[]>;
     /**
@@ -178,6 +284,14 @@ declare class Journey extends MetadataType {
      * @returns {Promise.<string[]>} Returns list of keys that were paused
      */
     static audit(keyArr: string[]): Promise<string[]>;
+    /**
+     * helper for {@link Journey.pause} and {@link Journey.execute} that adds the reason SFMC gave for refusing to pause or resume a journey
+     *
+     * @private
+     * @param {Error & {response?: {data?: {errors?: {errorCode?: string, developerMessage?: string, message?: string}[], message?: string, errorcode?: number}}}} ex error of the pause or resume request
+     * @returns {string} error message including error code and text from the response body, if there is one
+     */
+    private static _getApiError;
     /**
      * TSD-specific refresh method that finds active TSDs and refreshes them
      *
@@ -939,6 +1053,150 @@ declare namespace Journey {
                 template: boolean;
             };
             'activities[].configurationArguments.schemaVersionId': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.dedupeEnabled': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.dedupeWindowMinutes': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.name': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.mobilePushReportingName': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.campaignId': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.templateType': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.startDate': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.endDate': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.scheduledTimezone': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.scheduledTzOffset': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.sendWindowStartTime': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.sendWindowEndTime': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.sendWindowTimeZone': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.sendAudienceMode': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.iosBadge': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.sound': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.keys': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.interactiveNotification': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.isPushCopyToInbox': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.pushCopyToInboxScheduledTimezone': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.pushCopyToInboxScheduledTzOffset': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.jbWaitUntilEventKey': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.followedByWaitUntil': {
+                isCreateable: boolean;
+                isUpdateable: boolean;
+                retrieving: boolean;
+                template: boolean;
+            };
+            'activities[].configurationArguments.engagementCriteria': {
                 isCreateable: boolean;
                 isUpdateable: boolean;
                 retrieving: boolean;

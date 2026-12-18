@@ -120,9 +120,10 @@ declare class DataExtensionField extends MetadataType {
      *
      * @param {DataExtensionFieldItem[]} deployColumns Columns of data extension that will be deployed
      * @param {string} deKey external/customer key of Data Extension
+     * @param {string[]} [templateFieldNames] fields added by the DE's template; removed from deployColumns before and hence not reported as missing
      * @returns {Promise.<DataExtensionFieldMap>} existing fields by their original name to allow re-adding FieldType after update
      */
-    static prepareDeployColumnsOnUpdate(deployColumns: DataExtensionFieldItem[], deKey: string): Promise<DataExtensionFieldMap>;
+    static prepareDeployColumnsOnUpdate(deployColumns: DataExtensionFieldItem[], deKey: string, templateFieldNames?: string[]): Promise<DataExtensionFieldMap>;
     /**
      * Delete a data extension from the specified business unit
      *

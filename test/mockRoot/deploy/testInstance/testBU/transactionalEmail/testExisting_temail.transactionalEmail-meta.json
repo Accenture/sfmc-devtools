@@ -13,7 +13,9 @@
         "r__list_PathName": "my subscribers/All Subscribers"
     },
     "options": {
-        "trackLinks": true
+        "trackLinks": true,
+        "isSendLogging": false,
+        "isReconcilable": false
     },
     "r__journey_key": "testExisting_interaction",
     "r__asset_key": "testExisting_asset_message"

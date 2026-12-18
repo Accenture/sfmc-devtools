@@ -353,12 +353,57 @@ describe('Deployer: cached asset subtypes', function () {
 
         it('should not update existing assets with --noUpdate', async () => {
             handler.setOptions({ noUpdate: true });
-            await addToPackage([IMAGE, NEW_IMAGE]);
+            await addToPackage([BLOCK, IMAGE, NEW_IMAGE]);
 
-            await handler.deploy(BU, ['asset']);
+            const { messages } = await testUtils.runCapturing('info', () =>
+                handler.deploy(BU, ['asset'])
+            );
 
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
             assert.deepEqual(getWrites(), [create(NEW_IMAGE)]);
+            assert.deepEqual(
+                messages.filter((message) => message.includes('--noUpdate flag is set')),
+                [' ☇ skipping update of 2 assets: --noUpdate flag is set']
+            );
+            assert.include(messages, 'asset upsert: 1 of 1 created / 0 of 2 updated');
         });
+
+        for (const [title, failing, expected] of /** @type {[string, TestAsset[], string[]][]} */ ([
+            [
+                'only count the assets that --noUpdate really skipped',
+                [IMAGE],
+                [' ☇ skipping update of 1 asset: --noUpdate flag is set'],
+            ],
+            ['not log --noUpdate if it skipped nothing', [BLOCK, IMAGE], []],
+        ])) {
+            it(`should ${title}`, async () => {
+                handler.setOptions({ noUpdate: true });
+                await addToPackage([BLOCK, IMAGE]);
+                const { preDeployTasks } = Asset;
+                Asset.preDeployTasks = async (metadata, deployDir) => {
+                    if (failing.some(({ key }) => key === metadata.customerKey)) {
+                        throw new Error('could not prepare asset');
+                    }
+                    return preDeployTasks.call(Asset, metadata, deployDir);
+                };
+                let messages;
+                try {
+                    ({ messages } = await testUtils.runCapturing('info', () =>
+                        handler.deploy(BU, ['asset'])
+                    ));
+                } finally {
+                    Asset.preDeployTasks = preDeployTasks;
+                }
+
+                assert.equal(process.exitCode, 1, 'deploy should have thrown an error');
+                assert.deepEqual(getWrites(), []);
+                assert.deepEqual(
+                    messages.filter((message) => message.includes('--noUpdate flag is set')),
+                    expected
+                );
+                assert.include(messages, 'asset upsert: 0 of 0 created / 0 of 2 updated');
+            });
+        }
 
         it('should not deploy anything if the missing subtypes cannot be loaded', async () => {
             await addToPackage([BLOCK, IMAGE]);

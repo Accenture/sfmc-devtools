@@ -300,6 +300,32 @@ describe('GENERATED TOOLING SMOKE', function () {
         assert.ok(!Object.hasOwn(unrelated.languageOptions.globals, 'window'));
     });
 
+    it('applies core JavaScript rules to browser script blocks extracted from HTML', async () => {
+        for (const [child, sourceType] of [
+            ['browser-script-0.mjs', 'script'],
+            ['browser-module-0.mjs', 'module'],
+        ]) {
+            const config = await eslint.calculateConfigForFile(`retrieve/page.html/${child}`);
+            assert.equal(config.languageOptions.sourceType, sourceType, child);
+            assert.ok(Object.hasOwn(config.languageOptions.globals, 'window'), child);
+            assert.equal(config.rules['prefer-const'][0], 2, child);
+            assert.equal(config.rules['no-var'][0], 2, child);
+            assert.equal(config.rules['no-unused-vars'][0], 2, child);
+            assert.ok(!config.rules['jsdoc/require-jsdoc']?.[0], child);
+        }
+        for (const filename of ['retrieve/page.html', 'deploy/page.html']) {
+            for (const openTag of ['<script>', '<script type="module">']) {
+                const [result] = await eslint.lintText(
+                    `${openTag}let title = document.title; var count = 1; window.alert(title + count);</script>`,
+                    { filePath: filename }
+                );
+                const ruleIds = result.messages.map((message) => message.ruleId);
+                assert.ok(ruleIds.includes('prefer-const'), `${filename} ${openTag}`);
+                assert.ok(ruleIds.includes('no-var'), `${filename} ${openTag}`);
+            }
+        }
+    });
+
     it('uses ESM Node globals for hooks, recursive helpers and the config', async () => {
         for (const filename of [
             '.mcdev-validations.js',

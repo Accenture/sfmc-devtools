@@ -42,6 +42,85 @@ describe('UTIL', () => {
         });
     });
 
+    describe('uniqueTypeKeys ================', () => {
+        let warnBackup;
+        /** @type {string[]} */
+        let warnings;
+
+        beforeEach(() => {
+            warnings = [];
+            warnBackup = Util.logger.warn;
+            Util.logger.warn = /** @type {typeof Util.logger.warn} */ (
+                /** @type {unknown} */ (
+                    (/** @type {string} */ msg) => {
+                        warnings.push(msg);
+                    }
+                )
+            );
+        });
+
+        afterEach(() => {
+            Util.logger.warn = warnBackup;
+        });
+
+        it('should remove duplicate keys per type of a TypeKeyCombo, keeping the first occurrence', () => {
+            const input = {
+                triggeredSend: ['b', 'a', 'b', 'c', 'a'],
+                journey: null,
+                query: ['x'],
+            };
+            const { selectedTypes } = Util.uniqueTypeKeys(input);
+            assert.deepEqual(selectedTypes, {
+                triggeredSend: ['b', 'a', 'c'],
+                journey: null,
+                query: ['x'],
+            });
+            assert.deepEqual(
+                input.triggeredSend,
+                ['b', 'a', 'b', 'c', 'a'],
+                'input must not be changed'
+            );
+            assert.lengthOf(warnings, 1, 'one warning for the one type with duplicates');
+            assert.include(warnings[0], 'triggeredSend keys: b, a');
+        });
+
+        it('should remove duplicate types and keys of the legacy list form', () => {
+            const { selectedTypes, keys } = Util.uniqueTypeKeys(
+                ['triggeredSend', 'triggeredSend'],
+                ['a', 'a', 'b']
+            );
+            assert.deepEqual(selectedTypes, ['triggeredSend']);
+            assert.deepEqual(keys, ['a', 'b']);
+            assert.lengthOf(warnings, 2);
+        });
+
+        it('should keep a single type with a string or missing key unchanged and stay silent', () => {
+            assert.deepEqual(Util.uniqueTypeKeys('triggeredSend', 'a'), {
+                selectedTypes: 'triggeredSend',
+                keys: 'a',
+            });
+            assert.deepEqual(Util.uniqueTypeKeys('triggeredSend', ['a', 'a']), {
+                selectedTypes: 'triggeredSend',
+                keys: ['a'],
+            });
+            assert.deepEqual(Util.uniqueTypeKeys(undefined, null), {
+                selectedTypes: undefined,
+                keys: null,
+            });
+            assert.deepEqual(Util.uniqueTypeKeys({ query: ['x', 'y'] }).selectedTypes, {
+                query: ['x', 'y'],
+            });
+            assert.lengthOf(warnings, 1, 'only the duplicated string-type key warns');
+        });
+
+        it('should dedupe in place via checkAndPrepareTypeKeyCombo so callers reusing the object see it', () => {
+            const combo = { triggeredSend: ['b', 'a', 'b'] };
+            const result = Util.checkAndPrepareTypeKeyCombo(combo, undefined, 'build');
+            assert.strictEqual(result, combo, 'same object must be returned');
+            assert.deepEqual(combo.triggeredSend, ['a', 'b']);
+        });
+    });
+
     describe('mobilePushAppLegacyKeyToId ================', () => {
         it('should translate the legacy key of a mobilePushApp into its id', () => {
             // real key/id pairs, see test/resources/9999999/push/v1/application/get-response.json

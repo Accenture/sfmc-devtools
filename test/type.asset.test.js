@@ -8,6 +8,7 @@ import chaiFiles from 'chai-files';
 import cache from '../lib/util/cache.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
+import { Util } from '../lib/util/util.js';
 chai.use(chaiFiles);
 
 /**
@@ -325,6 +326,34 @@ describe('type: asset', () => {
             return;
         });
 
+        it('Should log the asset subtypes once per caching step while retrieving asset-webstudio', async () => {
+            // WHEN
+            const { messages: infos } = await testUtils.runCapturing('info', () =>
+                handler.retrieve('testInstance/testBU', ['asset-webstudio'])
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'retrieve should not have thrown an error');
+            const cachingHeaders = infos
+                .map((message, index) => ({ message, index }))
+                .filter(({ message }) =>
+                    /Caching dependent Metadata: (shared )?asset$/.test(message)
+                );
+            assert.isNotEmpty(cachingHeaders, 'asset caching should be logged');
+            for (const { message, index } of cachingHeaders) {
+                assert.match(
+                    infos[index + 1],
+                    / - Subtypes?: /,
+                    `subtypes should be logged right after "${message.trim()}"`
+                );
+                assert.notMatch(
+                    infos[index + 2],
+                    / - Subtypes?: /,
+                    `subtypes should be logged only once after "${message.trim()}"`
+                );
+            }
+            return;
+        });
+
         it('Should retrieve an asset by key and overwrite conflict-marked JSON', async () => {
             const basePath = './retrieve/testInstance/testBU/asset/block';
             await File.writeToFile(
@@ -443,6 +472,22 @@ describe('type: asset', () => {
         });
 
         it('Should update an asset with --matchName', async () => {
+            // GIVEN the existing asset was retrieved under its old key
+            const basePath = './retrieve/testInstance/testBU/asset/block';
+            const oldKey = 'testExisting_asset_htmlblock';
+            const newKey = 'testExisting_asset_html-matchName';
+            await handler.retrieve('testInstance/testBU', ['asset'], [oldKey]);
+            assert.equal(
+                await File.pathExists(`${basePath}/${oldKey}.asset-block-meta.json`),
+                true,
+                'old asset json should exist before the deploy'
+            );
+            assert.equal(
+                await File.pathExists(`${basePath}/${oldKey}.asset-block-meta.html`),
+                true,
+                'old asset html should exist before the deploy'
+            );
+            const apiHistoryBefore = testUtils.getAPIHistoryLength();
             handler.setOptions({ matchName: true });
             // WHEN
             const deployResult = await handler.deploy(
@@ -474,12 +519,33 @@ describe('type: asset', () => {
             );
             assert.equal(
                 upsertCallout?.id,
-                currentCache.asset['testExisting_asset_htmlblock'].id,
+                currentCache.asset[newKey]?.id,
                 'id should be that of the existing testExisting_asset_htmlblock'
+            );
+            assert.equal(
+                currentCache.asset[oldKey],
+                undefined,
+                'cache should not list the asset under its old key anymore'
+            );
+            // the files of the old key are replaced by the ones of the new key
+            assert.equal(
+                await File.pathExists(`${basePath}/${oldKey}.asset-block-meta.json`),
+                false,
+                'old asset json should have been removed'
+            );
+            assert.equal(
+                await File.pathExists(`${basePath}/${oldKey}.asset-block-meta.html`),
+                false,
+                'old asset html should have been removed'
+            );
+            assert.equal(
+                await File.pathExists(`${basePath}/${newKey}.asset-block-meta.json`),
+                true,
+                'new asset json should have been saved'
             );
 
             assert.equal(
-                testUtils.getAPIHistoryLength(),
+                testUtils.getAPIHistoryLength() - apiHistoryBefore,
                 5,
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
@@ -488,14 +554,31 @@ describe('type: asset', () => {
 
         it('Should not update an asset with --matchName due to multiple potential matches', async () => {
             handler.setOptions({ matchName: true });
+            const infos = [];
+            const originalInfo = Util.logger.info;
+            Util.logger.info = (message) => {
+                infos.push(String(message));
+                return originalInfo.call(Util.logger, message);
+            };
             // WHEN
-            const deployResult = await handler.deploy(
-                'testInstance/testBU',
-                ['asset'],
-                ['testExisting_asset_html-matchNamFail']
-            );
+            let deployResult;
+            try {
+                deployResult = await handler.deploy(
+                    'testInstance/testBU',
+                    ['asset'],
+                    ['testExisting_asset_html-matchNamFail']
+                );
+            } finally {
+                Util.logger.info = originalInfo;
+            }
             // THEN
             assert.equal(process.exitCode, 1, 'deploy should have thrown an error');
+            // the skipped asset must still be counted as a possible update
+            assert.include(
+                infos,
+                'asset upsert: 0 of 0 created / 0 of 1 updated',
+                'upsert summary should count the skipped asset in the update total'
+            );
 
             // check how many items were deployed
             assert.equal(

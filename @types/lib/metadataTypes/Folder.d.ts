@@ -59,6 +59,19 @@ declare class Folder extends MetadataType {
         type: string;
     }>;
     /**
+     * test if a folder was actually changed or not to skip it during deployment.
+     * Compares ParentFolder.ID and the updateable fields of the deploy item (non-updateable fields
+     * such as Description are dropped by hasChangedGeneric because update() never sends them).
+     * The other fields of the cached ParentFolder and the folder ID are left out of the comparison.
+     *
+     * @param {MetadataTypeItem} cachedVersion cached version from the server
+     * @param {MetadataTypeItem} metadataItem item to upload
+     * @param {string} [fieldName] optional field name to use for identifying the record in logs
+     * @param {boolean} [silent] optionally suppress logging
+     * @returns {boolean} true if the folder was changed
+     */
+    static hasChanged(cachedVersion: MetadataTypeItem, metadataItem: MetadataTypeItem, fieldName?: string, silent?: boolean): boolean;
+    /**
      * Folder upsert (copied from Metadata Upsert), after retrieving from target
      * and comparing to check if create or update operation is needed.
      * Copied due to having a dependency on itself, meaning the created need to be serial

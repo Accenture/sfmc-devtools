@@ -207,6 +207,23 @@ describe('INIT TOOLING', function () {
         assert.deepEqual(commands, [['npm', 'init', '--yes'], installCommand()]);
     });
 
+    it('keeps mobilePushApp out of the default createDeltaPkg list and removes it on upgrade', async () => {
+        const properties = await config.getDefaultProperties();
+        const defaultCdp = properties.metaDataTypes.createDeltaPkg;
+        assert.equal(defaultCdp.includes('mobilePushApp'), false);
+        assert.ok(defaultCdp.includes('mobilePush'));
+        assert.ok(defaultCdp.includes('transactionalPush'));
+
+        // projects created before #2806 still hold mobilePushApp in their list
+        properties.metaDataTypes.createDeltaPkg = [...defaultCdp, 'mobilePushApp'];
+        assert.equal(await InitConfig.fixMcdevConfig(properties), true);
+        assert.equal(properties.metaDataTypes.createDeltaPkg.includes('mobilePushApp'), false);
+        const saved = await File.readJSON(Util.configFileName);
+        assert.equal(saved.metaDataTypes.createDeltaPkg.includes('mobilePushApp'), false);
+        assert.ok(saved.metaDataTypes.createDeltaPkg.includes('mobilePush'));
+        assert.ok(warnings.includes(' - mobilePushApp'));
+    });
+
     it('copies every bundled root, dotfile and nested template through fresh init', async () => {
         const initGit = InitGit.initGitRepo;
         const initConfig = Cli.initMcdevConfig;

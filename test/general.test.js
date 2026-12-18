@@ -11,7 +11,34 @@ import Asset from '../lib/metadataTypes/Asset.js';
 import File from '../lib/util/file.js';
 import fs from 'fs-extra';
 import config from '../lib/util/config.js';
+import DevOps from '../lib/util/devops.js';
 chai.use(chaiFiles);
+
+/**
+ * returns a copy of the config with two source market lists for the same BU
+ *
+ * @param {import('../types/mcdev.d.js').Mcdevrc} properties mcdev config
+ * @returns {import('../types/mcdev.d.js').Mcdevrc} config copy
+ */
+function twoSourceMarketLists(properties) {
+    const localProperties = structuredClone(properties);
+    localProperties.marketList['source-noMatch'] = {
+        'testInstance/testBU': 'testSourceMarket',
+        filter: { include: { key: { '*': ['%_noMatch'] } } },
+    };
+    localProperties.marketList['source-match'] = {
+        'testInstance/testBU': 'testSourceMarket',
+        filter: {
+            include: { key: { query: ['testExisting_%'] } },
+            exclude: { key: { '*': ['%_skip', '%_old'] } },
+        },
+    };
+    localProperties.options.deployment.sourceTargetMapping = {
+        'source-noMatch': 'deployment-target',
+        'source-match': 'deployment-target',
+    };
+    return localProperties;
+}
 
 describe('GENERAL', () => {
     beforeEach(() => {
@@ -2434,6 +2461,297 @@ describe('GENERAL', () => {
                 );
             });
 
+            it('build stops with a clean error if the template market does not exist', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+
+                const { result, messages } = await testUtils.runCapturing(['warn', 'error'], () =>
+                    handler.build(
+                        'testInstance/testBU',
+                        'ignored',
+                        { query: ['testExisting_query'] },
+                        ['notExistingMarket'],
+                        ['parent'],
+                        true
+                    )
+                );
+
+                // THEN
+                assert.equal(process.exitCode, 1, 'build should have signalled an error');
+                assert.equal(result, undefined, 'build should not return a result');
+                assert.deepEqual(messages, [
+                    "Could not find the market 'notExistingMarket' in your configuration file.",
+                ]);
+                assert.equal(
+                    testUtils.getAPIHistoryLength(),
+                    0,
+                    'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+                );
+            });
+
+            it('build keeps the error for an unknown market when called for a market list', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+
+                const { result, messages } = await testUtils.runCapturing(['warn', 'error'], () =>
+                    handler.build(
+                        'testInstance/testBU',
+                        undefined,
+                        { query: ['testExisting_query'] },
+                        ['notExistingMarket'],
+                        ['deployment-target'],
+                        true,
+                        undefined,
+                        'source-unknownMarket'
+                    )
+                );
+
+                // THEN
+                assert.equal(process.exitCode, 1, 'build should have signalled an error');
+                assert.equal(result, undefined, 'build should not return a result');
+                assert.deepEqual(messages, [
+                    "Could not find the market 'notExistingMarket' in your configuration file.",
+                ]);
+            });
+
+            it('build stops with a clean error if the template BU does not exist', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+
+                const { result, messages } = await testUtils.runCapturing(['warn', 'error'], () =>
+                    handler.build(
+                        'testInstance/notExistingBU',
+                        'ignored',
+                        { query: ['testExisting_query'] },
+                        ['testSourceMarket'],
+                        ['parent'],
+                        true
+                    )
+                );
+
+                // THEN
+                assert.equal(process.exitCode, 1, 'build should have signalled an error');
+                assert.equal(result, undefined, 'build should not return a result');
+                assert.deepEqual(messages, [
+                    "Business Unit 'notExistingBU' not found for credential 'testInstance'",
+                ]);
+            });
+
+            it('build restores the template directory if buildTemplate throws', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const templateDirBefore = (await config.getProperties()).directories.template;
+                assert.notEqual(
+                    templateDirBefore,
+                    '.mcdev/template/',
+                    'precondition: template directory must not be switched yet'
+                );
+                const buildTemplateOriginal = handler.buildTemplate;
+                handler.buildTemplate = async () => {
+                    throw new Error('buildTemplate test error');
+                };
+                try {
+                    let caught;
+                    try {
+                        await handler.build(
+                            'testInstance/testBU',
+                            'ignored',
+                            { query: ['testExisting_query'] },
+                            ['testSourceMarket'],
+                            ['parent'],
+                            true
+                        );
+                    } catch (ex) {
+                        caught = ex;
+                    }
+                    // THEN
+                    assert.equal(caught?.message, 'buildTemplate test error');
+                    assert.equal(
+                        (await config.getProperties()).directories.template,
+                        templateDirBefore,
+                        'template directory should have been restored'
+                    );
+                } finally {
+                    handler.buildTemplate = buildTemplateOriginal;
+                }
+            });
+
+            it('build restores the template directory if buildDefinitionBulk throws', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const templateDirBefore = (await config.getProperties()).directories.template;
+                assert.notEqual(
+                    templateDirBefore,
+                    '.mcdev/template/',
+                    'precondition: template directory must not be switched yet'
+                );
+                const buildTemplateOriginal = handler.buildTemplate;
+                const buildDefinitionBulkOriginal = handler.buildDefinitionBulk;
+                handler.buildTemplate = async () => ({ query: [{ key: 'testExisting_query' }] });
+                handler.buildDefinitionBulk = async () => {
+                    throw new Error('buildDefinitionBulk test error');
+                };
+                try {
+                    let caught;
+                    try {
+                        await handler.build(
+                            'testInstance/testBU',
+                            'ignored',
+                            { query: ['testExisting_query'] },
+                            ['testSourceMarket'],
+                            ['parent'],
+                            true
+                        );
+                    } catch (ex) {
+                        caught = ex;
+                    }
+                    // THEN
+                    assert.equal(caught?.message, 'buildDefinitionBulk test error');
+                    assert.equal(
+                        (await config.getProperties()).directories.template,
+                        templateDirBefore,
+                        'template directory should have been restored'
+                    );
+                } finally {
+                    handler.buildTemplate = buildTemplateOriginal;
+                    handler.buildDefinitionBulk = buildDefinitionBulkOriginal;
+                }
+            });
+
+            it('build empties the temporary template folder before it creates templates', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const staleTemplate = '.mcdev/template/query/stale_query.query-meta.json';
+                await fs.outputFile(staleTemplate, '{}');
+                const ownTemplate =
+                    (await config.getProperties()).directories.template + 'query/own.txt';
+                await fs.outputFile(ownTemplate, 'own');
+                const buildTemplateOriginal = handler.buildTemplate;
+                let staleTemplateSeen;
+                handler.buildTemplate = async () => {
+                    staleTemplateSeen = await fs.pathExists(staleTemplate);
+                    return {};
+                };
+                try {
+                    await handler.build(
+                        'testInstance/testBU',
+                        'ignored',
+                        { query: ['testExisting_query'] },
+                        ['testSourceMarket'],
+                        ['parent'],
+                        true
+                    );
+                    // THEN
+                    assert.equal(
+                        staleTemplateSeen,
+                        false,
+                        'template of an earlier run should have been removed before buildTemplate ran'
+                    );
+                    assert.equal(
+                        await fs.pathExists(ownTemplate),
+                        true,
+                        'the own template directory must not be touched'
+                    );
+                } finally {
+                    handler.buildTemplate = buildTemplateOriginal;
+                }
+            });
+
+            it('build removes the temporary template folder if no templates were created', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const buildTemplateOriginal = handler.buildTemplate;
+                handler.buildTemplate = async () => {
+                    await fs.outputFile('.mcdev/template/query/partial.query-meta.json', '{}');
+                    return {};
+                };
+                try {
+                    const result = await handler.build(
+                        'testInstance/testBU',
+                        'ignored',
+                        { query: ['testExisting_query'] },
+                        ['testSourceMarket'],
+                        ['parent'],
+                        true
+                    );
+                    // THEN
+                    assert.equal(result, undefined, 'build should not return a result');
+                    assert.equal(
+                        await fs.pathExists('.mcdev/template/'),
+                        false,
+                        'temporary template folder should have been removed'
+                    );
+                } finally {
+                    handler.buildTemplate = buildTemplateOriginal;
+                }
+            });
+
+            it('build removes the temporary template folder if buildDefinitionBulk throws', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const buildTemplateOriginal = handler.buildTemplate;
+                const buildDefinitionBulkOriginal = handler.buildDefinitionBulk;
+                handler.buildTemplate = async () => {
+                    await fs.outputFile(
+                        '.mcdev/template/query/testExisting_query.query-meta.json',
+                        '{}'
+                    );
+                    return { query: [{ key: 'testExisting_query' }] };
+                };
+                handler.buildDefinitionBulk = async () => {
+                    throw new Error('buildDefinitionBulk test error');
+                };
+                try {
+                    let caught;
+                    try {
+                        await handler.build(
+                            'testInstance/testBU',
+                            'ignored',
+                            { query: ['testExisting_query'] },
+                            ['testSourceMarket'],
+                            ['parent'],
+                            true
+                        );
+                    } catch (ex) {
+                        caught = ex;
+                    }
+                    // THEN
+                    assert.equal(caught?.message, 'buildDefinitionBulk test error');
+                    assert.equal(
+                        await fs.pathExists('.mcdev/template/'),
+                        false,
+                        'temporary template folder should have been removed'
+                    );
+                } finally {
+                    handler.buildTemplate = buildTemplateOriginal;
+                    handler.buildDefinitionBulk = buildDefinitionBulkOriginal;
+                }
+            });
+
+            it('build keeps the original error if removing the temporary template folder fails', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const buildTemplateOriginal = handler.buildTemplate;
+                const removeOriginal = File.remove;
+                handler.buildTemplate = async () => {
+                    File.remove = async () => {
+                        throw new Error('remove test error');
+                    };
+                    throw new Error('buildTemplate test error');
+                };
+                try {
+                    let caught;
+                    try {
+                        await handler.build(
+                            'testInstance/testBU',
+                            'ignored',
+                            { query: ['testExisting_query'] },
+                            ['testSourceMarket'],
+                            ['parent'],
+                            true
+                        );
+                    } catch (ex) {
+                        caught = ex;
+                    }
+                    // THEN
+                    assert.equal(caught?.message, 'buildTemplate test error');
+                } finally {
+                    handler.buildTemplate = buildTemplateOriginal;
+                    File.remove = removeOriginal;
+                }
+            });
+
             it('skip build based on validation rule "filterPrefixByBu" with --fix without error', async () => {
                 const buName = 'testInstance/testBU';
                 const typeKeyCombo = {
@@ -2545,6 +2863,161 @@ describe('GENERAL', () => {
                     testUtils.getAPIHistoryLength() - expectedApiCallsRetrieve,
                     0,
                     'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+                );
+            });
+        });
+
+        describe('createDeltaPkg with several market lists ~~~', () => {
+            it('names market list and filters and keeps exit code 0 if one market list builds nothing', async () => {
+                await handler.retrieve('testInstance/testBU', ['query']);
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const properties = twoSourceMarketLists(await config.getProperties());
+                const diffArr = /** @type {import('../types/mcdev.d.js').DeltaPkgItem[]} */ ([
+                    {
+                        _credential: 'testInstance',
+                        _businessUnit: 'testBU',
+                        type: 'query',
+                        name: 'testExisting_query',
+                        externalKey: 'testExisting_query',
+                        gitAction: 'add/update',
+                    },
+                ]);
+
+                const { result, messages } = await testUtils.runCapturing(
+                    ['info', 'warn', 'error'],
+                    () => {
+                        Util.startLogger();
+                        return DevOps.buildDeltaDefinitions(properties, 'main', diffArr);
+                    }
+                );
+
+                assert.equal(process.exitCode, 0, 'createDeltaPkg should not have thrown an error');
+                assert.lengthOf(/** @type {object[]} */ (result), 2);
+                assert.includeMembers(messages, [
+                    'Source market list "source-noMatch" (testInstance/testBU → testSourceMarket) → target market list "deployment-target"',
+                    'include-key-filter: *: %_noMatch',
+                    'No templates created for market list "source-noMatch" (all items filtered or no changes). Skipping build.',
+                    'Source market list "source-match" (testInstance/testBU → testSourceMarket) → target market list "deployment-target"',
+                    'exclude-key-filter: *: %_skip, %_old',
+                    'include-key-filter: query: testExisting_%',
+                    'Templated 1 items for market list "source-match"',
+                ]);
+                expect(await testUtils.getActualDeployFile('testExisting_query', 'query', 'json'))
+                    .to.exist;
+            });
+
+            it('runs the git diff once for two market lists of the same source BU', async () => {
+                await handler.retrieve('testInstance/testBU', ['query']);
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const properties = twoSourceMarketLists(await config.getProperties());
+                const diffArr = /** @type {import('../types/mcdev.d.js').DeltaPkgItem[]} */ ([
+                    {
+                        _credential: 'testInstance',
+                        _businessUnit: 'testBU',
+                        type: 'query',
+                        name: 'testExisting_query',
+                        externalKey: 'testExisting_query',
+                        gitAction: 'add/update',
+                    },
+                ]);
+                const getDeltaListOriginal = DevOps.getDeltaList;
+                const deltaCalls = [];
+                DevOps.getDeltaList = async (...args) => {
+                    deltaCalls.push(args);
+                    return structuredClone(diffArr);
+                };
+                let captured;
+                try {
+                    captured = await testUtils.runCapturing(['info', 'warn', 'error'], () => {
+                        Util.startLogger();
+                        return DevOps.buildDeltaDefinitions(properties, 'main');
+                    });
+                } finally {
+                    DevOps.getDeltaList = getDeltaListOriginal;
+                }
+                const { result, messages } = captured;
+
+                assert.equal(process.exitCode, 0, 'createDeltaPkg should not have thrown an error');
+                assert.lengthOf(deltaCalls, 1, 'git diff should run once per source BU');
+                assert.equal(deltaCalls[0][3], 'testInstance/testBU');
+                assert.lengthOf(/** @type {object[]} */ (result), 2);
+                assert.includeMembers(messages, [
+                    'Source market list "source-noMatch" (testInstance/testBU → testSourceMarket) → target market list "deployment-target"',
+                    'Source market list "source-match" (testInstance/testBU → testSourceMarket) → target market list "deployment-target"',
+                    'Templated 1 items for market list "source-match"',
+                ]);
+                assert.equal(
+                    messages.some((msg) =>
+                        msg.includes(
+                            'Reusing changes of testInstance/testBU analysed for a previous market list'
+                        )
+                    ),
+                    true,
+                    'reuse of the delta should be logged'
+                );
+                expect(await testUtils.getActualDeployFile('testExisting_query', 'query', 'json'))
+                    .to.exist;
+            });
+
+            it('logs "no changes" under each market list without changes, also for a reused delta', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const properties = twoSourceMarketLists(await config.getProperties());
+                const getDeltaListOriginal = DevOps.getDeltaList;
+                const deltaCalls = [];
+                DevOps.getDeltaList = async (...args) => {
+                    deltaCalls.push(args);
+                    return [];
+                };
+                let captured;
+                try {
+                    captured = await testUtils.runCapturing(['info', 'warn', 'error'], () => {
+                        Util.startLogger();
+                        return DevOps.buildDeltaDefinitions(properties, 'main');
+                    });
+                } finally {
+                    DevOps.getDeltaList = getDeltaListOriginal;
+                }
+                const { result, messages } = captured;
+
+                assert.equal(process.exitCode, 0, 'createDeltaPkg should not have thrown an error');
+                assert.lengthOf(deltaCalls, 1, 'git diff should run once per source BU');
+                assert.deepEqual(result, [], 'nothing should have been built');
+                const noChangesMsg = ' - no changes for this source market list. Skipping.';
+                assert.lengthOf(
+                    messages.filter((msg) => msg === noChangesMsg),
+                    2,
+                    'both market lists (fresh and reused delta) should log the "no changes" line'
+                );
+                const headerIndex = messages.indexOf(
+                    'Source market list "source-match" (testInstance/testBU → testSourceMarket) → target market list "deployment-target"'
+                );
+                assert.isAbove(headerIndex, -1);
+                assert.equal(
+                    messages.indexOf(noChangesMsg, headerIndex) > headerIndex,
+                    true,
+                    'the "no changes" line should follow the market list header'
+                );
+                assert.equal(
+                    messages.some((msg) => msg.startsWith('Templated ')),
+                    false,
+                    'no templates should have been created'
+                );
+            });
+
+            it('warns without exit code 1 if no market list has changes', async () => {
+                handler.setOptions({ skipInteraction: true, purge: false });
+                const properties = twoSourceMarketLists(await config.getProperties());
+
+                const { result, messages } = await testUtils.runCapturing(['warn', 'error'], () => {
+                    Util.startLogger();
+                    return DevOps.buildDeltaDefinitions(properties, 'main', []);
+                });
+
+                assert.equal(process.exitCode, 0, 'createDeltaPkg should not have thrown an error');
+                assert.deepEqual(result, []);
+                assert.include(
+                    messages,
+                    '- ⚠️ No Templates or Deploy Definitions created. Check if you expected no changes.'
                 );
             });
         });

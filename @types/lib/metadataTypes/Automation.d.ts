@@ -147,6 +147,13 @@ declare class Automation extends MetadataType {
      */
     static execute(keyArr: string[]): Promise<string[]>;
     /**
+     * helper for {@link Automation.execute} that reads from the response of a start request whether a run was started
+     *
+     * @param {object} response SOAP Perform response with OverallStatus OK
+     * @returns {'started'|'notStarted'|'alreadyRunning'} what Marketing Cloud did with the start request
+     */
+    static "__#private@#getStartOutcome"(response: object): "started" | "notStarted" | "alreadyRunning";
+    /**
      * Creates a single automation
      *
      * @param {AutomationItem} metadata single metadata entry
@@ -209,10 +216,11 @@ declare class Automation extends MetadataType {
      * based on combination of ical string and start/end dates.
      *
      * @param {AutomationSchedule} scheduleObject child of automation metadata used for scheduling
+     * @param {string} key automation key, used to name the automation in warnings
      * @param {boolean} [errorOnNotSchedulable] used if run for schedule command
      * @returns {void} throws and error in case of problems
      */
-    static _checkSchedule(scheduleObject: AutomationSchedule, errorOnNotSchedulable?: boolean): void;
+    static _checkSchedule(scheduleObject: AutomationSchedule, key: string, errorOnNotSchedulable?: boolean): void;
     /**
      * used to convert dates to the system timezone required for startDate
      *
