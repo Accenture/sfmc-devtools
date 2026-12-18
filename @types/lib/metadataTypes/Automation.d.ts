@@ -133,9 +133,10 @@ declare class Automation extends MetadataType {
      * @param {string} automationLegacyId automation id
      * @param {string} [scheduleLegacyId] schedule id
      * @param {string} [description] schedule description
+     * @param {boolean} [skipScheduleCheck] skip validation when the caller already checked it
      * @returns {Promise.<{key:string, response:object}>} metadata key and API response
      */
-    static "__#private@#schedulePauseItem"(mode: "schedule" | "pause", key: string, automationLegacyId: string, scheduleLegacyId?: string, description?: string): Promise<{
+    static "__#private@#schedulePauseItem"(mode: "schedule" | "pause", key: string, automationLegacyId: string, scheduleLegacyId?: string, description?: string, skipScheduleCheck?: boolean): Promise<{
         key: string;
         response: object;
     }>;
