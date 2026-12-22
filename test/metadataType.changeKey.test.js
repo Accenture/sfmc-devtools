@@ -454,6 +454,100 @@ describe('MetadataType: change key', () => {
             });
         }
 
+        it('fileLocation: Should refuse --keySuffix for an existing item with a fixed key', async () => {
+            const type = 'fileLocation';
+            const { keyField, nameField, idField } = MetadataTypeInfo[type].definition;
+            cache.setMetadata(type, {
+                [OLD]: { [nameField]: 'name', [keyField]: OLD, [idField]: 'id' },
+            });
+            const metadataMap = {
+                [OLD]: { [nameField]: 'name', [keyField]: OLD, description: 'changed' },
+            };
+            handler.setOptions({ keySuffix: '_DEV' });
+            const toUpdate = [];
+            const { result, messages } = await testUtils.runCapturing('error', () => {
+                Util.startLogger();
+                return MetadataTypeInfo[type].createOrUpdate(metadataMap, OLD, false, toUpdate, []);
+            });
+            assert.equal(result, 'skip');
+            assert.deepEqual(toUpdate, [null], 'item should be skipped, nothing sent');
+            assert.equal(metadataMap[OLD][keyField], OLD, 'key should stay unchanged');
+            assert.lengthOf(
+                messages.filter((m) =>
+                    m.includes(
+                        `type ${type} does not support --keySuffix for existing items: ${OLD} exists on the BU`
+                    )
+                ),
+                1,
+                messages.join('\n')
+            );
+        });
+
+        it('fileLocation: Should update an existing item whose key already has the suffix', async () => {
+            const type = 'fileLocation';
+            const { keyField, nameField, idField } = MetadataTypeInfo[type].definition;
+            const cachedKey = OLD + '_DEV';
+            cache.setMetadata(type, {
+                [cachedKey]: { [nameField]: 'name', [keyField]: cachedKey, [idField]: 'id' },
+            });
+            const metadataMap = {
+                [OLD]: { [nameField]: 'name', [keyField]: OLD, description: 'changed' },
+            };
+            handler.setOptions({ keySuffix: '_DEV' });
+            const toUpdate = [];
+            const action = await MetadataTypeInfo[type].createOrUpdate(
+                metadataMap,
+                OLD,
+                false,
+                toUpdate,
+                []
+            );
+            assert.equal(action, 'update');
+            assert.equal(toUpdate[0].after[keyField], cachedKey);
+        });
+
+        it('fileLocation: Should still create a new item with --keySuffix', async () => {
+            const type = 'fileLocation';
+            const { keyField, nameField } = MetadataTypeInfo[type].definition;
+            cache.setMetadata(type, {});
+            const metadataMap = {
+                [OLD]: { [nameField]: 'name', [keyField]: OLD, description: 'new' },
+            };
+            handler.setOptions({ keySuffix: '_DEV' });
+            const toCreate = [];
+            const action = await MetadataTypeInfo[type].createOrUpdate(
+                metadataMap,
+                OLD,
+                false,
+                [],
+                toCreate
+            );
+            assert.equal(action, 'create');
+            assert.equal(toCreate[0][keyField], OLD + '_DEV');
+        });
+
+        it('query: Should still apply --keySuffix to an existing item with a changeable key', async () => {
+            const type = 'query';
+            const { keyField, nameField, idField } = MetadataTypeInfo[type].definition;
+            cache.setMetadata(type, {
+                [OLD]: { [nameField]: 'name', [keyField]: OLD, [idField]: 'id' },
+            });
+            const metadataMap = {
+                [OLD]: { [nameField]: 'name', [keyField]: OLD, description: 'changed' },
+            };
+            handler.setOptions({ keySuffix: '_DEV' });
+            const toUpdate = [];
+            const action = await MetadataTypeInfo[type].createOrUpdate(
+                metadataMap,
+                OLD,
+                false,
+                toUpdate,
+                []
+            );
+            assert.equal(action, 'update');
+            assert.equal(toUpdate[0].after[keyField], OLD + '_DEV');
+        });
+
         it('mobileKeyword: Should still not clean up because its update does not include the key', async () => {
             const type = 'mobileKeyword';
             const { metadataMap } = await prepare(type, [[OLD, NEW]]);
