@@ -71,7 +71,7 @@
   },
   "dependencies": {
     "@inquirer/prompts": "8.8.0",
-    "fast-xml-parser": "5.12.1",
+    "fast-xml-parser": "5.12.2",
     "fs-extra": "11.4.1",
     "mustache": "4.2.0",
     "p-limit": "7.3.3",
