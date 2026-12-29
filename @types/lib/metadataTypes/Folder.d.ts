@@ -63,6 +63,7 @@ declare class Folder extends MetadataType {
      * Compares ParentFolder.ID and the updateable fields of the deploy item (non-updateable fields
      * such as Description are dropped by hasChangedGeneric because update() never sends them).
      * The other fields of the cached ParentFolder and the folder ID are left out of the comparison.
+     * AllowChildren is left out for folder types deployed via the asset REST API because update() cannot change it for them.
      *
      * @param {MetadataTypeItem} cachedVersion cached version from the server
      * @param {MetadataTypeItem} metadataItem item to upload

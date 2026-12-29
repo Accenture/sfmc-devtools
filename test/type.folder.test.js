@@ -198,6 +198,73 @@ describe('type: folder', () => {
             });
         }
 
+        it('Should not update an existing folder when only an asset in it is deployed', async () => {
+            // GIVEN the existing SFMC folder "bla/blub", for which the server returns AllowChildren=false, and an asset in that folder
+            await testUtils.copyFile(
+                'dataFolder/+retrieve-ContentTypeINasset,asset-shared,cloudpages-slashfolder-response.xml',
+                'dataFolder/retrieve-ContentTypeINasset,asset-shared,cloudpages-response.xml'
+            );
+            testUtils.copyToDeploy('asset-slashfolder-deploy', 'asset');
+
+            const deployed = await handler.deploy('testInstance/testBU', ['asset']);
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.deepEqual(
+                Object.keys(deployed['testInstance/testBU']?.asset || {}),
+                ['test_slash'],
+                'asset should have been deployed'
+            );
+            assert.deepEqual(
+                Object.keys(deployed['testInstance/testBU']?.folder || {}),
+                [],
+                'folder should not be counted as deployed'
+            );
+            assert.notOk(
+                testUtils.getRestCallout('put', '/asset/v1/content/categories/%', true, true)
+                    ?.length,
+                'no folder update expected'
+            );
+            return;
+        });
+
+        describe('hasChanged with different AllowChildren', () => {
+            for (const [title, ContentType, changes, expected] of [
+                // the asset REST API cannot set AllowChildren
+                ['asset folder', 'asset', {}, false],
+                ['cloudpages folder', 'cloudpages', {}, false],
+                ['renamed asset folder', 'asset', { Name: 'new' }, true],
+                ['moved asset folder', 'asset', { ParentFolder: { ID: 2 } }, true],
+                // SOAP stores the value it gets and refuses subfolders if it is false
+                ['dataextension folder', 'dataextension', {}, true],
+                ['generated dataextension folder', 'dataextension', { _generated: true }, true],
+            ]) {
+                it(`Should return ${expected} for ${title}`, () => {
+                    for (const AllowChildren of [true, false]) {
+                        const base = {
+                            Name: 'existing',
+                            ContentType,
+                            IsActive: true,
+                            IsEditable: true,
+                            AllowChildren,
+                            ParentFolder: { ID: 1 },
+                        };
+                        const item = Object.assign(
+                            {},
+                            base,
+                            { AllowChildren: !AllowChildren },
+                            changes
+                        );
+                        assert.equal(
+                            Folder.hasChanged(base, item, 'Path', true),
+                            expected,
+                            `server value: ${AllowChildren}`
+                        );
+                        assert.equal(item.AllowChildren, !AllowChildren, 'item was modified');
+                    }
+                });
+            }
+        });
+
         it('Should not call any API when updating journey, automation or triggered send journeybuilder folders', async () => {
             for (const ContentType of ['journey', 'automations', 'triggered_send_journeybuilder']) {
                 const result = await Folder.update({
