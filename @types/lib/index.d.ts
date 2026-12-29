@@ -210,12 +210,16 @@ export default class Mcdev {
      * @param {string} businessUnit references credentials from properties.json
      * @param {string} type supported metadata type
      * @param {string} id Identifier of metadata
-     * @returns {Promise.<{key:string, name:string, path:string}>} key, name and path of metadata; null if not found
+     * @returns {Promise.<{key?:string, name?:string, path?:string, type?:string, email?:string, isActive?:boolean, error?:string}>} key, name and further details depending on the type; error is set if not found
      */
     static resolveId(businessUnit: string, type: string, id: string): Promise<{
-        key: string;
-        name: string;
-        path: string;
+        key?: string;
+        name?: string;
+        path?: string;
+        type?: string;
+        email?: string;
+        isActive?: boolean;
+        error?: string;
     }>;
     /**
      * ensures triggered sends are restarted to ensure they pick up on changes of the underlying emails

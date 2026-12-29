@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+    xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing"
+    xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"
+    xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">
+    <soap:Header>
+        <wsa:Action>RetrieveResponse</wsa:Action>
+        <wsa:MessageID>urn:uuid:00000000-0000-4000-8000-000000000000</wsa:MessageID>
+        <wsa:RelatesTo>urn:uuid:00000000-0000-4000-8000-000000000000</wsa:RelatesTo>
+        <wsa:To>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</wsa:To>
+        <wsse:Security>
+            <wsu:Timestamp wsu:Id="Timestamp-7515cb13-8659-4ef9-86ba-b67d78e3e566">
+                <wsu:Created>2024-09-25T16:43:14Z</wsu:Created>
+                <wsu:Expires>2024-09-25T16:48:14Z</wsu:Expires>
+            </wsu:Timestamp>
+        </wsse:Security>
+    </soap:Header>
+    <soap:Body>
+        <RetrieveResponseMsg xmlns="http://exacttarget.com/wsdl/partnerAPI">
+            <OverallStatus>OK</OverallStatus>
+            <RequestID>00000000-0000-4000-8000-000000000000</RequestID>
+            <Results xsi:type="AccountUser">
+                <PartnerKey xsi:nil="true" />
+                <ObjectID xsi:nil="true" />
+                <CustomerKey>testExisting_userInactive</CustomerKey>
+                <AccountUserID>1003</AccountUserID>
+                <Name>Former User</Name>
+                <Email>former.user@example.com</Email>
+                <ActiveFlag>false</ActiveFlag>
+            </Results>
+        </RetrieveResponseMsg>
+    </soap:Body>
+</soap:Envelope>
