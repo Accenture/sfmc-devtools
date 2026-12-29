@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import { assert } from 'chai';
 import { GitAdapter } from '../lib/util/git.js';
 import DevOps, { filterAssetRegroupingChanges } from '../lib/util/devops.js';
@@ -6,6 +7,7 @@ import Cli from '../lib/util/cli.js';
 import { Util } from '../lib/util/util.js';
 import MetadataType from '../lib/MetadataTypeInfo.js';
 import mcdev from '../lib/index.js';
+import { Spinner } from '../lib/util/progress.js';
 
 const oldRoot = 'retrieve/cred/bu/asset/message/';
 const newRoot = 'retrieve/cred/bu/asset/email/';
@@ -222,6 +224,152 @@ describe('v10 asset delta selection', () => {
         assert.lengthOf(delta, 1);
         assert.equal(delta[0].file, newRoot + 'mail/mail.asset-email-meta.json');
         assert.equal(delta[0].gitAction, 'add/update');
+    });
+
+    it('shows a spinner while filtering and stops it before the next log message', async () => {
+        const events = [];
+        summary = removedTextSummary();
+        const start = Spinner.prototype.start;
+        const stop = Spinner.prototype.stop;
+        replace(Spinner.prototype, 'start', function () {
+            this.stream = {
+                write: (text) => {
+                    events.push('write ' + stripVTControlCharacters(text).slice(2));
+                },
+            };
+            this.interactive = false;
+            events.push('start');
+            return start.call(this);
+        });
+        replace(Spinner.prototype, 'stop', function () {
+            events.push('stop');
+            return stop.call(this);
+        });
+        replace(GitAdapter.prototype, 'revparse', async () => {
+            events.push('revparse');
+            return 'same-blob';
+        });
+        replace(Util.logger, 'info', (message) => {
+            events.push(String(message).split(' ', 1)[0]);
+        });
+        await DevOps.getDeltaList(properties, 'base..target', false, 'cred/bu');
+        // a log without a terminal gets exactly one line instead of animation frames
+        assert.deepEqual(events.slice(1, 10), [
+            'Found',
+            'start',
+            'write Filtering changed files…\n',
+            'revparse',
+            'revparse',
+            'revparse',
+            'revparse',
+            'stop',
+            'Identified',
+        ]);
+        assert.lengthOf(
+            events.filter((event) => event.startsWith('write')),
+            1
+        );
+    });
+
+    it('stops the spinner when filtering fails', async () => {
+        const spinners = [];
+        summary = [{ file: newRoot + 'mail.asset-email-meta.json' }];
+        const start = Spinner.prototype.start;
+        replace(Spinner.prototype, 'start', function () {
+            this.stream = { write: () => true };
+            this.interactive = false;
+            spinners.push(this);
+            return start.call(this);
+        });
+        let error;
+        try {
+            // a range that only fails once the filter step splits it into its two refs
+            await DevOps.getDeltaList(
+                properties,
+                /** @type {string} */ (
+                    /** @type {unknown} */ ({
+                        includes: () => true,
+                        split: () => {
+                            throw new Error('filter failed');
+                        },
+                    })
+                ),
+                false,
+                'cred/bu'
+            );
+        } catch (ex) {
+            error = ex;
+        }
+        assert.equal(error?.message, 'filter failed');
+        assert.lengthOf(spinners, 1);
+        assert.isFalse(spinners[0].isSpinning);
+    });
+
+    it('pairs with the first matching change when several current groups are possible', async () => {
+        const deletion = change(oldRoot + 'mail.asset-message-meta.json');
+        const mobile = change('retrieve/cred/bu/asset/mobile/mail.asset-mobile-meta.json');
+        const email = change(newRoot + 'mail.asset-email-meta.json');
+        const gitClient = /** @type {Pick<import('../lib/util/git.js').GitAdapter, 'revparse'>} */ (
+            /** @type {unknown} */ ({ revparse: async () => 'same-blob' })
+        );
+        assert.deepEqual(
+            await filterAssetRegroupingChanges(
+                [deletion, mobile, email],
+                'base..target',
+                gitClient
+            ),
+            [email]
+        );
+        assert.deepEqual(
+            await filterAssetRegroupingChanges(
+                [email, mobile, deletion],
+                'base..target',
+                gitClient
+            ),
+            [mobile]
+        );
+    });
+
+    it('does not search the whole list once per changed file', async () => {
+        const count = 500;
+        let reads = 0;
+        const files = Array.from({ length: count }, (_, index) => {
+            const file = `${oldRoot}mail${index}.asset-message-meta.html`;
+            return Object.defineProperty(change(file), 'file', {
+                /** @returns {string} path of the change */
+                get() {
+                    reads++;
+                    return file;
+                },
+            });
+        });
+        assert.lengthOf(await filterAssetRegroupingChanges(files, 'base..target'), count);
+        assert.isAtMost(reads, count * 5);
+    });
+
+    it('compares regrouped files in parallel with a limit', async () => {
+        let running = 0;
+        let peak = 0;
+        const files = Array.from({ length: 30 }, (_, index) =>
+            change(
+                `${newRoot}mail${index}.asset-email-meta.json`,
+                `${oldRoot}mail${index}.asset-message-meta.json`
+            )
+        );
+        const gitClient = /** @type {Pick<import('../lib/util/git.js').GitAdapter, 'revparse'>} */ (
+            /** @type {unknown} */ ({
+                /** @returns {Promise.<string>} blob id */
+                revparse: async () => {
+                    peak = Math.max(peak, ++running);
+                    await new Promise((resolve) => setImmediate(resolve));
+                    running--;
+                    return 'same-blob';
+                },
+            })
+        );
+        assert.deepEqual(await filterAssetRegroupingChanges(files, 'base..target', gitClient), []);
+        // 10 pairs at a time, two calls each
+        assert.equal(peak, 20);
     });
 
     it('preserves genuine unpaired owner deletions', async () => {
