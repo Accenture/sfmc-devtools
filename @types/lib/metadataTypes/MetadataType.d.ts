@@ -676,11 +676,12 @@ declare class MetadataType {
      * get name & key for provided id
      *
      * @param {string} id Identifier of metadata
-     * @returns {Promise.<{key:string, name:string}>} key, name and path of metadata; null if not found
+     * @returns {Promise.<{key?:string, name?:string, error?:string}>} key and name of metadata; error is set if not found
      */
     static resolveId(id: string): Promise<{
-        key: string;
-        name: string;
+        key?: string;
+        name?: string;
+        error?: string;
     }>;
     /**
      * Delete a metadata item from the specified business unit

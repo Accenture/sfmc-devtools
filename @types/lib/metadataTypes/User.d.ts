@@ -232,6 +232,28 @@ declare class User extends MetadataType {
      */
     private static _generateDocMd;
     /**
+     * helper for {@link User.postRetrieveTasks} and {@link User.resolveId}
+     *
+     * @private
+     * @param {UserDocument} metadata a single item
+     * @returns {'User'|'Installed Package'} what the API user stands for
+     */
+    private static _getUserType;
+    /**
+     * get name, key & type (user or installed package) for provided id
+     *
+     * @param {string} id AccountUserID of the user, as found in createdBy / modifiedBy fields of other types
+     * @returns {Promise.<{key?:string, name?:string, type?:'User'|'Installed Package', email?:string, isActive?:boolean, error?:string}>} details of the user; only error is set if not found
+     */
+    static resolveId(id: string): Promise<{
+        key?: string;
+        name?: string;
+        type?: "User" | "Installed Package";
+        email?: string;
+        isActive?: boolean;
+        error?: string;
+    }>;
+    /**
      * manages post retrieve steps
      *
      * @param {UserDocument} metadata a single item

@@ -10,6 +10,29 @@ chai.use(chaiFiles);
 const file = chaiFiles.file;
 import File from '../lib/util/file.js';
 
+/**
+ * runs resolveId with --json and collects what was printed to stdout
+ *
+ * @param {string} id user id
+ * @returns {Promise.<object>} parsed output
+ */
+async function getPrintedJson(id) {
+    handler.setOptions({ json: true });
+    const printed = [];
+    const consoleLog = console.log; // eslint-disable-line no-console
+    // eslint-disable-next-line no-console
+    console.log = (msg) => {
+        printed.push(msg);
+    };
+    try {
+        await handler.resolveId('testInstance/testBU', 'user', id);
+    } finally {
+        console.log = consoleLog; // eslint-disable-line no-console
+    }
+    // the test framework also prints which files it loads
+    return JSON.parse(printed.find((msg) => msg.startsWith('{')));
+}
+
 describe('type: user', () => {
     beforeEach(() => {
         testUtils.mockSetup();
@@ -216,5 +239,98 @@ describe('type: user', () => {
             );
             return;
         });
+    });
+
+    describe('ResolveID ================', () => {
+        const user = {
+            key: 'testExisting_user',
+            name: 'Test User',
+            type: 'User',
+            email: 'test.user@example.com',
+            isActive: true,
+        };
+
+        for (const { title, id, expected } of [
+            { title: 'a user', id: '1001', expected: user },
+            {
+                title: 'an installed package',
+                id: '1002',
+                expected: {
+                    key: 'testExisting_installedPackage',
+                    name: 'testExisting_package app user',
+                    type: 'Installed Package',
+                    isActive: true,
+                },
+            },
+            {
+                title: 'an inactive user',
+                id: '1003',
+                expected: {
+                    key: 'testExisting_userInactive',
+                    name: 'Former User',
+                    type: 'User',
+                    email: 'former.user@example.com',
+                    isActive: false,
+                },
+            },
+        ]) {
+            it(`Should resolve the id of ${title} on a child BU by only requesting that id`, async () => {
+                // WHEN
+                const result = await handler.resolveId('testInstance/testBU', 'user', id);
+                // THEN
+                assert.equal(process.exitCode, 0, 'resolveId should not have thrown an error');
+                assert.deepEqual(result, expected, 'returned response was not equal expected');
+                assert.equal(
+                    testUtils.getAPIHistoryLength(),
+                    1,
+                    'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+                );
+                return;
+            });
+        }
+
+        it('Should print the result as JSON with --json', async () => {
+            assert.deepEqual(await getPrintedJson('1001'), user);
+            assert.equal(process.exitCode, 0, 'resolveId should not have thrown an error');
+            return;
+        });
+
+        it('Should print the error as JSON with --json', async () => {
+            assert.deepEqual(await getPrintedJson('1004'), { error: 'id not found' });
+            return;
+        });
+
+        for (const { title, id, requests } of [
+            { title: 'an unknown id', id: '1004', requests: 1 },
+            { title: 'text', id: 'testExisting_user', requests: 0 },
+            { title: 'a number in another notation', id: '1e3', requests: 0 },
+            { title: 'a number that is too large for a user id', id: '99999999999', requests: 0 },
+        ]) {
+            it(`Should NOT resolve ${title}`, async () => {
+                // WHEN
+                const result = await handler.resolveId('testInstance/testBU', 'user', id);
+                // THEN
+                assert.equal(process.exitCode, 1, 'resolveId should have logged an error');
+                assert.deepEqual(result, { error: 'id not found' });
+                assert.equal(
+                    testUtils.getAPIHistoryLength(),
+                    requests,
+                    'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
+                );
+                return;
+            });
+        }
+
+        for (const type of ['role', 'asset-block', 'user-block', 'nonsense']) {
+            it(`Should show an error for the unsupported type ${type}`, async () => {
+                // WHEN
+                const result = await handler.resolveId('testInstance/testBU', type, '1001');
+                // THEN
+                assert.equal(process.exitCode, 1, 'resolveId should have logged an error');
+                assert.equal(result, undefined);
+                assert.equal(testUtils.getAPIHistoryLength(), 0, 'no requests expected');
+                return;
+            });
+        }
     });
 });
