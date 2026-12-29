@@ -16,6 +16,13 @@ export function getCurrentAssetGroup(assetTypeName: string, oldGroup: string): s
  */
 export function mapAssetPath(filePath: string, oldGroup: string, currentGroup: string): string | null;
 /**
+ * Lists every current-group path that a historical asset path can be regrouped to.
+ *
+ * @param {string} oldPath historical path
+ * @returns {string[]} possible current paths; empty when the path is in no historical group
+ */
+export function getRegroupedAssetPaths(oldPath: string): string[];
+/**
  * Checks whether two asset paths form an allowlisted historical-to-current grouping pair.
  *
  * @param {string} oldPath historical path
