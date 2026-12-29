@@ -1,3 +1,4 @@
+import { mock } from 'node:test';
 import * as chai from 'chai';
 /** @type {typeof chai.assert} */
 const assert = chai.assert;
@@ -14,19 +15,33 @@ import { Util } from '../lib/util/util.js';
 chai.use(chaiFiles);
 
 /**
+ * helper that changes the legacy API response of an automation
+ *
+ * @param {string} legacyId id of the automation in the legacy API
+ * @param {(response: object) => void} change modifies the response
+ * @returns {Promise.<void>} -
+ */
+async function changeLegacyAutomation(legacyId, change) {
+    // only changes the file in the mocked file system
+    const path = `test/resources/9999999/legacy/v1/beta/bulk/automations/automation/definition/${legacyId}/get-response.json`;
+    const response = JSON.parse(await File.readFile(path, 'utf8'));
+    change(response);
+    await File.writeFile(path, JSON.stringify(response));
+}
+
+/**
  * helper that turns the schedule of testExisting_automation into one that runs only once
  *
  * @param {string} startDate local start date without timezone
+ * @param {string} [timeZone] name of the time zone; keeps the one of the test file if not set
  * @returns {Promise.<void>} -
  */
-async function mockRunOnlyOnce(startDate) {
-    // only changes the file in the mocked file system
-    const path =
-        'test/resources/9999999/legacy/v1/beta/bulk/automations/automation/definition/RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow/get-response.json';
-    const response = JSON.parse(await File.readFile(path, 'utf8'));
-    response.scheduleObject.startDate = startDate;
-    response.scheduleObject.iCalRecur = 'FREQ=DAILY;COUNT=1;INTERVAL=1';
-    await File.writeFile(path, JSON.stringify(response));
+async function mockRunOnlyOnce(startDate, timeZone) {
+    await changeLegacyAutomation('RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow', ({ scheduleObject }) => {
+        scheduleObject.startDate = startDate;
+        scheduleObject.iCalRecur = 'FREQ=DAILY;COUNT=1;INTERVAL=1';
+        scheduleObject.timeZone = timeZone || scheduleObject.timeZone;
+    });
 }
 
 describe('type: automation', function () {
@@ -1503,6 +1518,213 @@ describe('type: automation', function () {
             );
             return;
         });
+
+        describe('start date of an automation that runs only once', () => {
+            const scheduleUrl =
+                '/legacy/v1/beta/bulk/automations/automation/definition/?action=schedule';
+            const summerStart = '2026-07-15T10:00:00';
+            const winterStart = '2026-01-15T10:00:00';
+            /** @type {{title: string, timeZone: string, startDate: string, startUtc: string}[]} */
+            const testCases = [
+                {
+                    title: 'in summer in a time zone with daylight saving time',
+                    timeZone: 'W. Europe Standard Time',
+                    startDate: summerStart,
+                    startUtc: '2026-07-15T08:00:00Z',
+                },
+                {
+                    title: 'in winter in a time zone with daylight saving time',
+                    timeZone: 'W. Europe Standard Time',
+                    startDate: winterStart,
+                    startUtc: '2026-01-15T09:00:00Z',
+                },
+                {
+                    title: 'in summer on the southern hemisphere',
+                    timeZone: 'AUS Eastern Standard Time',
+                    startDate: winterStart,
+                    startUtc: '2026-01-14T23:00:00Z',
+                },
+                {
+                    title: 'in winter on the southern hemisphere',
+                    timeZone: 'AUS Eastern Standard Time',
+                    startDate: summerStart,
+                    startUtc: '2026-07-15T00:00:00Z',
+                },
+                {
+                    title: 'in a time zone without daylight saving time',
+                    timeZone: 'India Standard Time',
+                    startDate: summerStart,
+                    startUtc: '2026-07-15T04:30:00Z',
+                },
+                {
+                    title: 'in a time zone for which timeZoneDifference lists another offset',
+                    timeZone: 'SA Western Standard Time',
+                    startDate: winterStart,
+                    startUtc: '2026-01-15T14:00:00Z',
+                },
+                {
+                    title: 'in the time zone that is only known to Marketing Cloud',
+                    timeZone: 'Central Standard Time (no DST)',
+                    startDate: summerStart,
+                    startUtc: '2026-07-15T16:00:00Z',
+                },
+                {
+                    title: 'a few hours before daylight saving time starts',
+                    timeZone: 'Eastern Standard Time',
+                    startDate: '2026-03-07T23:00:00',
+                    startUtc: '2026-03-08T04:00:00Z',
+                },
+                {
+                    title: 'a few hours after daylight saving time started',
+                    timeZone: 'Eastern Standard Time',
+                    startDate: '2026-03-08T04:00:00',
+                    startUtc: '2026-03-08T08:00:00Z',
+                },
+            ];
+
+            afterEach(() => {
+                mock.timers.reset();
+            });
+
+            for (const { title, timeZone, startDate, startUtc } of testCases) {
+                it(`Should skip a start date 30 minutes in the past ${title}`, async () => {
+                    // GIVEN
+                    await mockRunOnlyOnce(startDate, timeZone);
+                    mock.timers.enable({ apis: ['Date'], now: Date.parse(startUtc) + 1_800_000 });
+                    // WHEN
+                    const { result: scheduled, messages } = await testUtils.runCapturing(
+                        'error',
+                        () =>
+                            handler.schedule(
+                                'testInstance/testBU',
+                                ['automation'],
+                                ['testExisting_automation']
+                            )
+                    );
+                    // THEN
+                    assert.equal(process.exitCode, 1, 'schedule should have logged an error');
+                    assert.isEmpty(scheduled['testInstance/testBU']?.automation || []);
+                    assert.isEmpty(
+                        testUtils.getRestCallout('post', scheduleUrl, true, true) || [],
+                        'no schedule request expected'
+                    );
+                    assert.lengthOf(
+                        messages.filter((message) =>
+                            message.includes('its start date is in the past')
+                        ),
+                        1,
+                        'expected the automation to be skipped. Got: ' + JSON.stringify(messages)
+                    );
+                });
+
+                it(`Should schedule a start date 30 minutes in the future ${title}`, async () => {
+                    // GIVEN
+                    await mockRunOnlyOnce(startDate, timeZone);
+                    mock.timers.enable({ apis: ['Date'], now: Date.parse(startUtc) - 1_800_000 });
+                    // WHEN
+                    const scheduled = await handler.schedule(
+                        'testInstance/testBU',
+                        ['automation'],
+                        ['testExisting_automation']
+                    );
+                    // THEN
+                    assert.equal(process.exitCode, 0, 'schedule should not have thrown an error');
+                    assert.deepEqual(scheduled['testInstance/testBU']?.automation, [
+                        'testExisting_automation',
+                    ]);
+                    assert.lengthOf(
+                        testUtils.getRestCallout('post', scheduleUrl, true),
+                        1,
+                        'expected one schedule request'
+                    );
+                });
+            }
+
+            it('Should skip a start date that is not a date', async () => {
+                // GIVEN
+                await mockRunOnlyOnce('tomorrow');
+                // WHEN
+                const { messages } = await testUtils.runCapturing('error', () =>
+                    handler.schedule(
+                        'testInstance/testBU',
+                        ['automation'],
+                        ['testExisting_automation']
+                    )
+                );
+                // THEN
+                assert.lengthOf(
+                    messages.filter((message) => message.includes('its start date is in the past')),
+                    1,
+                    'expected the automation to be skipped. Got: ' + JSON.stringify(messages)
+                );
+            });
+
+            it('Should know the UTC offset of every supported time zone', () => {
+                const { timeZoneMapping, timeZoneIana } = Automation.definition;
+                assert.sameMembers(
+                    Object.keys(timeZoneIana).map(Number),
+                    Object.values(timeZoneMapping),
+                    'timeZoneIana and timeZoneMapping need to list the same ids'
+                );
+                for (const [name, id] of Object.entries(timeZoneMapping)) {
+                    assert.doesNotThrow(
+                        () => new Intl.DateTimeFormat('en-US', { timeZone: timeZoneIana[id] }),
+                        undefined,
+                        undefined,
+                        `time zone of ${name} is not known to Node.js`
+                    );
+                }
+            });
+        });
+
+        for (const { title, change } of [
+            {
+                title: 'without schedule',
+                change: (response) => {
+                    delete response.scheduleObject;
+                },
+            },
+            {
+                title: 'whose schedule has no recurrence',
+                change: (response) => {
+                    delete response.scheduleObject.iCalRecur;
+                },
+            },
+        ]) {
+            it(`Should skip an automation ${title} with a clear message and schedule the others`, async () => {
+                // GIVEN
+                await changeLegacyAutomation(
+                    'RkpOcE9qSVh2VUdnYTVJbWFfWW14dzoyNTow-PAUSED',
+                    (response) => {
+                        response.status = 'PausedSchedule';
+                        change(response);
+                    }
+                );
+                // WHEN
+                const { result: scheduled, messages } = await testUtils.runCapturing('error', () =>
+                    handler.schedule(
+                        'testInstance/testBU',
+                        ['automation'],
+                        ['testExisting_automation_pause', 'testExisting_automation']
+                    )
+                );
+                // THEN
+                assert.equal(process.exitCode, 1, 'schedule should have logged an error');
+                assert.deepEqual(
+                    messages,
+                    [
+                        ' ☇ skipping automation testExisting_automation_pause: no valid schedule settings found.',
+                    ],
+                    'expected one clear message'
+                );
+                assert.deepEqual(
+                    scheduled['testInstance/testBU']?.automation,
+                    ['testExisting_automation'],
+                    'the other automation should have been scheduled'
+                );
+                return;
+            });
+        }
     });
 
     describe('Execute ================', () => {

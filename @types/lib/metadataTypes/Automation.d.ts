@@ -222,6 +222,14 @@ declare class Automation extends MetadataType {
      */
     static _checkSchedule(scheduleObject: AutomationSchedule, key: string, errorOnNotSchedulable?: boolean): void;
     /**
+     * helper for {@link Automation._checkSchedule}
+     *
+     * @param {string} localDate start date without offset (2021-12-05T20:00:00)
+     * @param {string} timeZone IANA time zone in which the start date is meant
+     * @returns {Date} moment of the start date; Invalid Date if localDate is not a date
+     */
+    static "__#private@#getStartDate"(localDate: string, timeZone: string): Date;
+    /**
      * used to convert dates to the system timezone required for startDate
      *
      * @param {number} offsetServer stack4: US Mountain time (UTC-7); other stacks: US Central (UTC-6)
@@ -442,6 +450,96 @@ declare namespace Automation {
             'West Asia Standard Time': number;
             'West Pacific Standard Time': number;
             'Yakutsk Standard Time': number;
+        };
+        timeZoneIana: {
+            1: string;
+            2: string;
+            3: string;
+            4: string;
+            5: string;
+            6: string;
+            7: string;
+            8: string;
+            9: string;
+            10: string;
+            11: string;
+            12: string;
+            13: string;
+            14: string;
+            15: string;
+            16: string;
+            17: string;
+            18: string;
+            19: string;
+            20: string;
+            21: string;
+            22: string;
+            23: string;
+            24: string;
+            25: string;
+            26: string;
+            27: string;
+            28: string;
+            30: string;
+            31: string;
+            32: string;
+            33: string;
+            34: string;
+            35: string;
+            36: string;
+            37: string;
+            38: string;
+            39: string;
+            40: string;
+            41: string;
+            42: string;
+            43: string;
+            44: string;
+            45: string;
+            46: string;
+            47: string;
+            48: string;
+            49: string;
+            50: string;
+            51: string;
+            52: string;
+            53: string;
+            54: string;
+            55: string;
+            56: string;
+            57: string;
+            58: string;
+            59: string;
+            60: string;
+            61: string;
+            62: string;
+            63: string;
+            64: string;
+            65: string;
+            66: string;
+            67: string;
+            68: string;
+            69: string;
+            70: string;
+            72: string;
+            73: string;
+            74: string;
+            75: string;
+            76: string;
+            77: string;
+            78: string;
+            79: string;
+            80: string;
+            82: string;
+            83: string;
+            84: string;
+            86: string;
+            87: string;
+            88: string;
+            89: string;
+            90: string;
+            91: string;
+            92: string;
         };
         timeZoneDifference: {
             1: string;
