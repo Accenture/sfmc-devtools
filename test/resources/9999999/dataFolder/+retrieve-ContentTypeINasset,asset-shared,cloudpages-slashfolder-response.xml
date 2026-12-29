@@ -85,7 +85,7 @@
                 <ContentType>asset</ContentType>
                 <IsActive>true</IsActive>
                 <IsEditable>true</IsEditable>
-                <AllowChildren>true</AllowChildren>
+                <AllowChildren>false</AllowChildren>
             </Results>
             <Results xsi:type="DataFolder">
                 <Client>
