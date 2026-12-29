@@ -10,18 +10,6 @@ export type MetadataTypeMapObj = import("../../types/mcdev.d.js").MetadataTypeMa
 export type SoapRequestParams = import("../../types/mcdev.d.js").SoapRequestParams;
 export type TemplateMap = import("../../types/mcdev.d.js").TemplateMap;
 /**
- * @typedef {import('../../types/mcdev.d.js').BuObject} BuObject
- * @typedef {import('../../types/mcdev.d.js').CodeExtract} CodeExtract
- * @typedef {import('../../types/mcdev.d.js').CodeExtractItem} CodeExtractItem
- * @typedef {import('../../types/mcdev.d.js').MetadataTypeItem} MetadataTypeItem
- * @typedef {import('../../types/mcdev.d.js').MetadataTypeItemDiff} MetadataTypeItemDiff
- * @typedef {import('../../types/mcdev.d.js').MetadataTypeItemObj} MetadataTypeItemObj
- * @typedef {import('../../types/mcdev.d.js').MetadataTypeMap} MetadataTypeMap
- * @typedef {import('../../types/mcdev.d.js').MetadataTypeMapObj} MetadataTypeMapObj
- * @typedef {import('../../types/mcdev.d.js').SoapRequestParams} SoapRequestParams
- * @typedef {import('../../types/mcdev.d.js').TemplateMap} TemplateMap
- */
-/**
  * TransactionalPush TransactionalMessage
  *
  * @augments TransactionalMessage
@@ -35,6 +23,15 @@ declare class TransactionalPush extends TransactionalMessage {
      * @returns {Promise.<MetadataTypeItem>} -
      */
     static preDeployTasks(metadata: MetadataTypeItem): Promise<MetadataTypeItem>;
+    /**
+     * helper for {@link TransactionalPush.preDeployTasks}
+     * checks options.customKeys against the custom keys of the mobilePushApp and makes sure all values are text,
+     * because the API's own error messages do not tell the user what to fix
+     *
+     * @param {MetadataTypeItem} metadata a single item with resolved applicationId
+     * @returns {void}
+     */
+    static _checkCustomKeys(metadata: MetadataTypeItem): void;
     /**
      * manages post retrieve steps
      *

@@ -4,10 +4,32 @@ const assert = chai.assert;
 import chaiFiles from 'chai-files';
 import fs from 'fs-extra';
 import cache from '../lib/util/cache.js';
+import { Util } from '../lib/util/util.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
 import TransactionalPush from '../lib/metadataTypes/TransactionalPush.js';
 chai.use(chaiFiles);
+
+/**
+ * runs preDeployTasks
+ *
+ * @param {string} applicationId id of the app
+ * @param {object[]} customKeys custom keys of the definition
+ * @returns {Promise.<{result?: object, error?: string}>} deployable item or error message
+ */
+async function runPreDeploy(applicationId, customKeys) {
+    try {
+        return {
+            result: await TransactionalPush.preDeployTasks({
+                definitionKey: 'order_shipped',
+                applicationId,
+                options: { customKeys },
+            }),
+        };
+    } catch (ex) {
+        return { error: ex.message };
+    }
+}
 
 describe('type: transactionalPush', () => {
     beforeEach(() => {
@@ -121,6 +143,15 @@ describe('type: transactionalPush', () => {
             );
             assert.notProperty(updateCallout, 'r__mobilePushApp_key');
             assert.notProperty(updateCallout, 'r__mobilePushApp_name');
+            // customKeys that fit the app are sent unchanged
+            assert.deepEqual(updateCallout.options.customKeys, [
+                { key: 'Card_Theme', value: 'dark' },
+            ]);
+            // ... and are not checked if the app is unknown
+            assert.deepEqual(createCallout.options.customKeys, [
+                { key: 'key1', value: 'value1' },
+                { key: 'key2', value: 'value2' },
+            ]);
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
@@ -136,6 +167,7 @@ describe('type: transactionalPush', () => {
                 './deploy/testInstance/testBU/transactionalPush/testExisting_tpush.transactionalPush-meta.json';
             const item = await fs.readJson(deployPath);
             item.r__mobilePushApp_key = 'YjhMeTFBUWgtRUNIUHNNN3hYbm5SQToxMTc6MA';
+            item.options.customKeys = [{ key: 'name', value: 'value1' }];
             delete item.r__mobilePushApp_name;
             await fs.writeJson(deployPath, item);
             // WHEN
@@ -166,6 +198,7 @@ describe('type: transactionalPush', () => {
             const item = await fs.readJson(deployPath);
             item.r__mobilePushApp_key = 'keyFromAnotherBU';
             item.r__mobilePushApp_name = 'Test Push App Two';
+            item.options.customKeys = [{ key: 'name', value: 'value1' }];
             await fs.writeJson(deployPath, item);
             // WHEN
             await handler.deploy(
@@ -263,6 +296,7 @@ describe('type: transactionalPush', () => {
                 './deploy/testInstance/testBU/transactionalPush/testExisting_tpush.transactionalPush-meta.json';
             const item = await fs.readJson(deployPath);
             item.r__mobilePushApp_key = apps[1].id;
+            item.options.customKeys = [{ key: 'name', value: 'value1' }];
             item.r__mobilePushApp_name = 'Test Push App Two';
             await fs.writeJson(deployPath, item);
             // WHEN
@@ -369,6 +403,152 @@ describe('type: transactionalPush', () => {
                 { applicationId: 'appTwo' },
                 'a matching key should win even if the name is ambiguous'
             );
+        });
+
+        it('Should NOT deploy a transactionalPush with a custom key that its mobilePushApp does not define', async () => {
+            // GIVEN one key of "Test Push App One" and one it does not define
+            const deployPath =
+                './deploy/testInstance/testBU/transactionalPush/testExisting_tpush.transactionalPush-meta.json';
+            const item = await fs.readJson(deployPath);
+            item.options.customKeys.push({ key: 'unknownKey', value: 'value1' });
+            await fs.writeJson(deployPath, item);
+            // WHEN
+            await handler.deploy(
+                'testInstance/testBU',
+                ['transactionalPush'],
+                ['testExisting_tpush']
+            );
+            // THEN
+            assert.equal(process.exitCode, 1, 'deploy should have set an error exit code');
+            assert.equal(
+                testUtils.getRestCallout(
+                    'patch',
+                    '/messaging/v1/push/definitions/testExisting_tpush',
+                    false,
+                    true
+                ),
+                null,
+                'the item must not be sent to the API'
+            );
+            return;
+        });
+
+        it('Should send numbers and booleans in customKeys as text', async () => {
+            // GIVEN
+            const deployPath =
+                './deploy/testInstance/testBU/transactionalPush/testExisting_tpush.transactionalPush-meta.json';
+            const item = await fs.readJson(deployPath);
+            item.r__mobilePushApp_key = 'd4f2c26f-2104-40f8-873e-c33bc579e744';
+            item.r__mobilePushApp_name = 'Test Push App Two';
+            item.options.customKeys = [
+                { key: 'name', value: 5 },
+                { key: 'objId', value: false },
+            ];
+            await fs.writeJson(deployPath, item);
+            // WHEN
+            await handler.deploy(
+                'testInstance/testBU',
+                ['transactionalPush'],
+                ['testExisting_tpush']
+            );
+            // THEN
+            assert.equal(process.exitCode, 0, 'deploy should not have thrown an error');
+            assert.deepEqual(
+                testUtils.getRestCallout(
+                    'patch',
+                    '/messaging/v1/push/definitions/testExisting_tpush'
+                ).options.customKeys,
+                [
+                    { key: 'name', value: '5' },
+                    { key: 'objId', value: 'false' },
+                ]
+            );
+            return;
+        });
+
+        describe('customKeys messages', () => {
+            const originalLogger = {};
+            let logs;
+
+            beforeEach(() => {
+                logs = { warn: [], debug: [] };
+                for (const level of Object.keys(logs)) {
+                    originalLogger[level] = Util.logger[level];
+                    Util.logger[level] = (message) => {
+                        logs[level].push(message);
+                    };
+                }
+                cache.initCache({ mid: 9999999, eid: 1111111 });
+                cache.setMetadata('mobilePushApp', {
+                    app1: { id: 'app1', name: 'Customer App', keys: ['Order_Id', 'Deep_Link'] },
+                    app2: { id: 'app2', name: 'Plain App' },
+                });
+            });
+
+            afterEach(() => {
+                Object.assign(Util.logger, originalLogger);
+            });
+
+            it('Should name unknown keys, the app and its keys', async () => {
+                const { error } = await runPreDeploy('app1', [
+                    { key: 'Order_Id', value: '1' },
+                    { key: 'Card_Theme', value: 'dark' },
+                ]);
+                assert.equal(
+                    error,
+                    "custom key(s) 'Card_Theme' not defined for mobilePushApp 'Customer App' (app1) on this BU. Keys defined there: 'Order_Id', 'Deep_Link'. Add the missing key(s) to the app in MobilePush Administration or remove them from options.customKeys."
+                );
+            });
+
+            it('Should say that the app has no custom keys', async () => {
+                const { error } = await runPreDeploy('app2', [
+                    { key: 'Card_Theme', value: 'dark' },
+                ]);
+                assert.include(error, "mobilePushApp 'Plain App' (app2)");
+                assert.include(error, 'This app has no custom keys.');
+            });
+
+            it('Should warn about each converted value', async () => {
+                const { result } = await runPreDeploy('app1', [
+                    { key: 'Order_Id', value: 5 },
+                    { key: 'Deep_Link', value: 'x' },
+                ]);
+                assert.deepEqual(result.options.customKeys, [
+                    { key: 'Order_Id', value: '5' },
+                    { key: 'Deep_Link', value: 'x' },
+                ]);
+                assert.deepEqual(logs.warn, [
+                    ' - transactionalPush order_shipped: the value of custom key \'Order_Id\' is a number but has to be text. Deploying it as "5". Put the value in quotes in options.customKeys to avoid this warning.',
+                ]);
+            });
+
+            it('Should refuse values without a text form and list all problems at once', async () => {
+                const { error } = await runPreDeploy('app1', [
+                    { key: 'Order_Id', value: { a: 1 } },
+                    { key: 'Deep_Link', value: null },
+                    { key: 'Card_Theme' },
+                ]);
+                assert.include(error, "custom key(s) 'Card_Theme' not defined");
+                assert.include(
+                    error,
+                    " Also: the value of custom key(s) 'Order_Id', 'Deep_Link', 'Card_Theme' is not text."
+                );
+            });
+
+            it('Should only log a debug line for an app that is not cached', async () => {
+                const customKeys = [{ key: 'Card_Theme', value: 'dark' }];
+                const { result } = await runPreDeploy('unknownApp', customKeys);
+                assert.deepEqual(result.options.customKeys, customKeys);
+                assert.equal(logs.debug.length, 1);
+                assert.include(logs.debug[0], 'unknownApp not found in cache');
+                assert.isEmpty(logs.warn);
+            });
+
+            it('Should not check anything without customKeys', async () => {
+                const { error } = await runPreDeploy('app2', []);
+                assert.equal(error, undefined);
+                assert.isEmpty(logs.debug);
+            });
         });
 
         it('Should NOT change the key during update with --changeKeyValue and instead fail due to missing support', async () => {
