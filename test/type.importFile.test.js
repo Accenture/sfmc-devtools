@@ -2,9 +2,11 @@ import * as chai from 'chai';
 const assert = chai.assert;
 
 import chaiFiles from 'chai-files';
+import File from '../lib/util/file.js';
 import cache from '../lib/util/cache.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
+import ImportFile from '../lib/metadataTypes/ImportFile.js';
 chai.use(chaiFiles);
 
 describe('type: importFile', () => {
@@ -119,6 +121,65 @@ describe('type: importFile', () => {
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
+        });
+    });
+
+    describe('notificationEmailAddress ================', () => {
+        it('Should store the API string as a trimmed array and join it back for the API', async () => {
+            // API shape (string) -> on-disk shape (array); the SMS import is the one with an address
+            const response = await File.readJSON(
+                './test/resources/9999999/automation/v1/imports/get-response.json'
+            );
+            const apiItem = /** @type {import('../types/mcdev.d.js').MetadataTypeItem} */ (
+                structuredClone(
+                    response.items.find(
+                        (/** @type {import('../types/mcdev.d.js').MetadataTypeItem} */ item) =>
+                            item.customerKey === 'testExisting_importFileSMS'
+                    )
+                )
+            );
+            apiItem.notificationEmailAddress = ' first@accenture.com , ,second@accenture.com';
+            const retrieved = await ImportFile.postRetrieveTasks(structuredClone(apiItem));
+            assert.deepEqual(retrieved.notificationEmailAddress, [
+                'first@accenture.com',
+                'second@accenture.com',
+            ]);
+            apiItem.notificationEmailAddress = '';
+            const retrievedEmpty = await ImportFile.postRetrieveTasks(structuredClone(apiItem));
+            assert.deepEqual(retrievedEmpty.notificationEmailAddress, []);
+
+            // on-disk shape (array) -> API shape (string)
+            // preDeployTasks resolves the file location and data extension from the cache
+            cache.initCache({ mid: 9999999, eid: 9999999 });
+            cache.setMetadata('fileLocation', {
+                'ExactTarget Enhanced FTP': { id: 42, locationTypeId: 0 },
+            });
+            cache.setMetadata('dataExtension', {
+                testExisting_dataExtension: {
+                    CustomerKey: 'testExisting_dataExtension',
+                    ObjectID: '21711373-72c1-ec11-b83b-48df37d1deb7',
+                    Name: 'Test Data Extension',
+                },
+            });
+            const diskItem = /** @type {import('../types/mcdev.d.js').MetadataTypeItem} */ (
+                await File.readJSON(
+                    './test/mockRoot/deploy/testInstance/testBU/importFile/testExisting_importFile.importFile-meta.json'
+                )
+            );
+            diskItem.notificationEmailAddress = [
+                ' first@accenture.com ',
+                '',
+                'second@accenture.com',
+                ' '.repeat(3),
+            ];
+            const deployed = await ImportFile.preDeployTasks(structuredClone(diskItem));
+            assert.equal(
+                deployed.notificationEmailAddress,
+                'first@accenture.com,second@accenture.com'
+            );
+            diskItem.notificationEmailAddress = [];
+            const deployedEmpty = await ImportFile.preDeployTasks(structuredClone(diskItem));
+            assert.equal(deployedEmpty.notificationEmailAddress, '');
         });
     });
 
