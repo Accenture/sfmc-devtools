@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import * as testUtils from './utils.js';
 import '../lib/index.js';
 import Asset from '../lib/metadataTypes/Asset.js';
@@ -164,5 +167,126 @@ describe('MetadataType.validation: code of the item during deploy and buildDefin
         assert.deepEqual(await Query.getCodeForValidation({ key: 'test?query' }, deployDir), [
             { subFolder: null, fileName: 'test?query', fileExt: 'sql', content: 'SELECT 1' },
         ]);
+    });
+});
+
+/**
+ * sets the level of both rules for all methods
+ *
+ * @param {string} level validation level of cleanCode
+ */
+function setLevel(level) {
+    const config = { cleanCode: level, seenCode: 'warn' };
+    Script.properties = /** @type {typeof Script.properties} */ (
+        /** @type {unknown} */ ({
+            options: {
+                validation: { retrieve: config, deploy: config, buildDefinition: config },
+            },
+        })
+    );
+}
+
+describe("MetadataType.validation: a rule's fix() that changes code", () => {
+    const script = { key: 'testFix_script', name: 'testFix_script' };
+    const notice = /bad code \(the code changes of fix\(\) are not applied during /;
+    // "cleanCode" repairs the code, "seenCode" reports what the rules after it get to see
+    const rules = `
+        export function validation(definition, item, targetDir, codeArr) {
+            const bad = () => codeArr.some((code) => code.content.includes('bad'));
+            return {
+                cleanCode: {
+                    failedMsg: 'bad code',
+                    passed: () => !bad(),
+                    fix() {
+                        if (this.passed()) return true;
+                        for (const code of codeArr) code.content = code.content.replaceAll('bad', 'good');
+                        return false;
+                    },
+                },
+                seenCode: { failedMsg: 'still sees bad code', passed: () => !bad() },
+            };
+        }`;
+    let root;
+    let cwd;
+    let options;
+    let properties;
+    let info;
+    let warn;
+    let logged;
+
+    before(async () => {
+        root = await mkdtemp(path.join(os.tmpdir(), 'mcdev-validation-fix-'));
+        await writeFile(path.join(root, '.mcdev-validations.js'), rules);
+        await mkdir(path.join(root, 'script'));
+        await writeFile(path.join(root, 'script', script.key + '.script-meta.ssjs'), 'bad();');
+    });
+
+    after(async () => {
+        await rm(root, { recursive: true, force: true });
+    });
+
+    beforeEach(() => {
+        cwd = process.cwd();
+        process.chdir(root);
+        options = Util.OPTIONS;
+        properties = Script.properties;
+        Util.OPTIONS = { fix: true };
+        info = Util.logger.info;
+        warn = Util.logger.warn;
+        logged = [];
+        Util.logger.info = Util.logger.warn = (msg) => {
+            logged.push(msg);
+            return Util.logger;
+        };
+    });
+
+    afterEach(() => {
+        process.chdir(cwd);
+        Util.OPTIONS = options;
+        Script.properties = properties;
+        Util.logger.info = info;
+        Util.logger.warn = warn;
+    });
+
+    it('keeps the repaired code during retrieve', async () => {
+        setLevel('error');
+        const codeArr = [{ content: 'bad();' }];
+
+        const result = await Script.validation('retrieve', { json: script, codeArr }, root);
+
+        assert.equal(result.codeArr[0].content, 'good();');
+        assert.match(logged.join('\n'), /auto-fixed: bad code/);
+    });
+
+    for (const level of ['error', 'fix']) {
+        it(`blocks the item on deploy when the rule is set to "${level}"`, async () => {
+            setLevel(level);
+
+            await assert.rejects(Script.validation('deploy', { ...script }, root), notice);
+            assert.doesNotMatch(logged.join('\n'), /auto-fixed/);
+        });
+    }
+
+    it('only warns on deploy when the rule is set to "warn" and shows later rules the old code', async () => {
+        setLevel('warn');
+
+        assert.deepEqual(await Script.validation('deploy', { ...script }, root), script);
+        assert.match(logged.join('\n'), notice);
+        assert.match(logged.join('\n'), /still sees bad code/);
+        assert.doesNotMatch(logged.join('\n'), /auto-fixed/);
+    });
+
+    it('blocks the item on buildDefinition', async () => {
+        setLevel('error');
+
+        await assert.rejects(
+            Script.validation('buildDefinition', { ...script }, root, {
+                dir: root,
+                templateName: script.key,
+                variables: {},
+            }),
+            notice
+        );
+        assert.doesNotMatch(logged.join('\n'), /auto-fixed/);
     });
 });
