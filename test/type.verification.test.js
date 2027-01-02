@@ -2,6 +2,7 @@ import * as chai from 'chai';
 const assert = chai.assert;
 
 import chaiFiles from 'chai-files';
+import File from '../lib/util/file.js';
 import cache from '../lib/util/cache.js';
 import * as testUtils from './utils.js';
 import handler from '../lib/index.js';
@@ -147,6 +148,26 @@ describe('type: verification', () => {
                 await testUtils.getExpectedJson('9999999', 'verification', 'patch'),
                 'returned existing-JSON was not equal expected for update verification'
             );
+            // the API takes a comma-joined string; on disk it's an array (see preDeployTasks)
+            const patchRequest = testUtils.getRestCallout(
+                'patch',
+                '/automation/v1/dataverifications/testExisting_39f6a488%'
+            );
+            assert.equal(
+                patchRequest.notificationEmailAddress,
+                'test@accenture.com,second@accenture.com',
+                'PATCH should send the array joined with commas'
+            );
+            const postRequests = testUtils.getRestCallout(
+                'post',
+                '/automation/v1/dataverifications%',
+                true
+            );
+            assert.equal(
+                postRequests[0].notificationEmailAddress,
+                '',
+                'POST should send an empty string for an empty array'
+            );
             // check number of API calls
             assert.equal(
                 testUtils.getAPIHistoryLength(),
@@ -154,6 +175,53 @@ describe('type: verification', () => {
                 'Unexpected number of requests made. Run testUtils.logAPIHistoryDebug() to see the requests'
             );
             return;
+        });
+    });
+
+    describe('notificationEmailAddress ================', () => {
+        it('Should store the API string as a trimmed array and join it back for the API', async () => {
+            // API shape (string) -> on-disk shape (array)
+            const apiItem = /** @type {import('../types/mcdev.d.js').VerificationItem} */ (
+                await File.readJSON(
+                    './test/resources/9999999/automation/v1/dataverifications/testExisting_39f6a488-20eb-4ba0-b0b9/get-response.json'
+                )
+            );
+            apiItem.notificationEmailAddress = ' first@accenture.com , ,second@accenture.com';
+            const retrieved = await Verification.postRetrieveTasks(structuredClone(apiItem));
+            assert.deepEqual(retrieved.notificationEmailAddress, [
+                'first@accenture.com',
+                'second@accenture.com',
+            ]);
+            apiItem.notificationEmailAddress = '';
+            const retrievedEmpty = await Verification.postRetrieveTasks(structuredClone(apiItem));
+            assert.deepEqual(retrievedEmpty.notificationEmailAddress, []);
+
+            // on-disk shape (array) -> API shape (string)
+            // preDeployTasks resolves the data extension from the cache
+            cache.initCache({ mid: 9999999, eid: 9999999 });
+            cache.setMetadata('dataExtension', {
+                testExisting_dataExtension: {
+                    CustomerKey: 'testExisting_dataExtension',
+                    ObjectID: '21711373-72c1-ec11-b83b-48df37d1deb7',
+                },
+            });
+            const diskItem = /** @type {import('../types/mcdev.d.js').VerificationItem} */ (
+                await testUtils.getExpectedJson('9999999', 'verification', 'patch')
+            );
+            diskItem.notificationEmailAddress = [
+                ' first@accenture.com ',
+                '',
+                'second@accenture.com',
+                ' '.repeat(3),
+            ];
+            const deployed = await Verification.preDeployTasks(structuredClone(diskItem));
+            assert.equal(
+                deployed.notificationEmailAddress,
+                'first@accenture.com,second@accenture.com'
+            );
+            diskItem.notificationEmailAddress = [];
+            const deployedEmpty = await Verification.preDeployTasks(structuredClone(diskItem));
+            assert.equal(deployedEmpty.notificationEmailAddress, '');
         });
     });
 
